@@ -71,25 +71,55 @@ it shows a **Developer Tools** key guide (F1 hides/shows it):
 | F9 | Summon the Trash Monster (Level 1) |
 | F10 | Remove 1 litter (Level 1 boss -1 HP) |
 
+### Unit tests
+```cmd
+test.bat
+```
+To also run the online account tests, start a server with a throwaway database
+(`server.bat`, see `docs/DEPLOY.md`) and `set ECOQUEST_TEST_SERVER=http://localhost:8080` first.
+Runs the JUnit 5 tests in `test/` (accounts and passcodes, level progress and stars, the shop
+inventory, and the trash-based cleanliness meter). No Maven or Gradle is needed: the first run
+downloads the JUnit console launcher into `lib/` and checks its SHA-1 checksum.
+
 **Developer shortcut – test the Level 1 boss:** `boss.bat` (or `run.bat --boss`) skips login and
 menus, signs in as the developer account and drops you straight into the Trash Monster fight
 with the street already 75% clean. **R** restarts the fight.
 
-Or from the command line:
+Or from the command line (download `lib/jlayer-1.0.1.jar` first; `run.bat` does this for you):
 ```bash
 mkdir -p bin
-javac -d bin src/com/ecoquest/Main.java src/com/ecoquest/core/*.java src/com/ecoquest/data/*.java src/com/ecoquest/entities/*.java src/com/ecoquest/level1/*.java src/com/ecoquest/ui/*.java src/com/ecoquest/util/*.java
-java -cp bin com.ecoquest.Main
+javac -encoding UTF-8 -d bin -cp lib/jlayer-1.0.1.jar $(find src -name "*.java")
+java -cp "bin;lib/jlayer-1.0.1.jar" com.ecoquest.Main
 ```
+
+### Music
+The background music is MP3 files in `assets/music/`, one per screen group, level and boss.
+The game decodes them with the JLayer MP3 decoder (LGPL), which `run.bat` downloads once into
+`lib/` and checks against its SHA-1 checksum.
+
+The songs themselves are composed in code in `src/com/ecoquest/ui/MusicPlayer.java`. After
+changing a song, re-export the files (needs `ffmpeg` on the PATH):
+```bash
+javac -cp "bin;lib/jlayer-1.0.1.jar" -d tools/out tools/ExportMusic.java
+java -cp "bin;tools/out;lib/jlayer-1.0.1.jar" ExportMusic
+```
+The tool checks that each file loops with no gap. If a file is missing or cannot be decoded,
+the game synthesizes that song in code instead.
 
 ### Accounts and saved progress
 
 EcoQuest prompts you to log in or register when it starts. Usernames must be
 3-24 letters, numbers, or underscores; passwords must be 8-128 characters.
-Accounts are stored locally in `.ecoquest/accounts.db` under your home folder.
-Passwords are saved as salted PBKDF2 hashes, and each account's cumulative
-score and shop balance are saved between runs. This local account file is not
-shared or synchronized between computers.
+Each account's cumulative score, coins, level stars and shop items are saved
+between runs. Passwords are saved as salted PBKDF2 hashes. Where they are saved
+depends on whether a server address is set:
+
+- **Online** (once `DEFAULT_URL` in `src/com/ecoquest/net/ServerConfig.java` is set,
+  or the `ECOQUEST_SERVER` environment variable): accounts live on the EcoQuest
+  server (`server/`, PostgreSQL), so players can log in from any device and share
+  one leaderboard. Guest play still works offline. Deployment: `docs/DEPLOY.md`.
+- **Local** (no address set): accounts are stored in `.ecoquest/` under your home
+  folder and are not shared between computers.
 
 ### Controls
 - **Move:** Arrow keys or WASD
@@ -112,19 +142,36 @@ com.ecoquest
  │   │                         state machine, decoupled update()/render()
  │   ├─ GameState.java         MAIN_MENU / LEVEL_SELECT / PLAYING / PAUSED / GAME_OVER
  │   └─ InputHandler.java      Polled keyboard + mouse state (no listener lag)
- ├─ entities/
- │   ├─ GameObject.java        Abstract base: x, y, w, h, velocity, bounds
- │   ├─ Player.java            Player-controlled hero: movement, HP, score
- │   ├─ Enemy.java             Roaming "pollution cloud" hazard
- │   └─ Collectible.java       "Eco token" pickup (score + cleanliness)
- ├─ level1/
- │   ├─ Level1Residential.java Residential streets, litter sorting; the Trash Monster boss rises at 75% cleanliness
- │   ├─ TrashMonsterBoss.java  Boss whose HP = trash left; sorting trash hurts it, its garbage bag (every 10 s) heals it
- │   └─ TrashMonsterArt.java   Procedural pixel-art sprite + 8 animations for the boss (no image file needed)
+ ├─ net/                      JSON helper and the server address (ServerConfig)
+ ├─ data/                     Accounts (AccountStore: local files or OnlineAccountStore),
+ │                            level progress, shop inventory, cleaner roles,
+ │                            and the account exceptions (AccountException and subclasses,
+ │                            CorruptDataException for damaged save files)
+ ├─ world/                    Shared gameplay engine used by every level
+ │   ├─ GamePanel.java         In-level loop: update, render, boss flow
+ │   ├─ GameHud.java           In-level HUD chips and the trash guide (reads GamePanel)
+ │   ├─ Level.java             Abstract base for all levels (map, props, litter spots)
+ │   ├─ Entity.java, Player.java, Garbage.java, TrashBin.java
+ │   ├─ Config.java, Palette.java, PixelCanvas.java, TileRenderer.java
+ │   ├─ SpriteSheet.java       Loads the boss spritesheets (assets/bosses/) and picks frames
+ │   ├─ HudArt.java, PauseMenu.java, PickupFx.java, WaterImpact.java
+ │   ├─ props/                 Reusable scenery: Prop, House, Car, Tree, Hedge, Puddle, ...
+ │   └─ boss/                  Shared boss logic: TrashBoss, BossCore, BossEvolution, BossParticles
+ ├─ levels/
+ │   ├─ tutorial/              TutorialLevel
+ │   ├─ residential/           Level 1: Level1Residential, Trash Monster boss and its sprites
+ │   ├─ park/                  Level 2: Level2Park, Litter Beast boss and its sprites, park props
+ │   ├─ market/                Level 3: Level3Market, WasteKing boss, CanSoldier minions, market art
+ │   ├─ beach/                 Level 4: Level4Beach, Coastal (Sewage) Morphling boss
+ │   └─ city/                  Level 5: Level5City, Gridlock Golem boss and its sprites, traffic
+ ├─ util/                     Constants, Assets + AssetLoadException (image loading),
+ │                            SettingsStore (saved settings, one error policy)
  └─ ui/
      ├─ MenuManager.java       Main menu screen (title, tagline, buttons,
      │                         top/bottom HUD strips) — matches reference art
      ├─ LevelSelectManager.java Level selection screen and stage navigation
      ├─ ShopManager.java       Shop catalog UI and navigation
-     └─ UIManager.java         In-game HUD, Pause overlay, Game Over overlay
+     ├─ UIManager.java         In-game HUD, Pause overlay, Game Over overlay
+     ├─ EcoLoopBackground.java Animated menu backdrop; EcoLoopScenery.java paints its planes
+     └─ account/               Login / register screen (AccountScreen) and its pixel widgets
 ```

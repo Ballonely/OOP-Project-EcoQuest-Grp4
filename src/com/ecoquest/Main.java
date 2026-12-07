@@ -1,10 +1,13 @@
 package com.ecoquest;
 
 import com.ecoquest.core.Game;
+import com.ecoquest.data.AccountStore;
+import com.ecoquest.data.OnlineAccountStore;
 import com.ecoquest.data.UserDatabase;
 import com.ecoquest.data.UserDatabase.Account;
-import com.ecoquest.ui.AccountScreen;
+import com.ecoquest.ui.account.AccountScreen;
 import com.ecoquest.ui.MusicPlayer;
+import com.ecoquest.net.ServerConfig;
 import com.ecoquest.util.Constants;
 
 import javax.swing.JFrame;
@@ -27,13 +30,25 @@ public class Main {
         // Developer shortcut: "--boss [level]" (or boss.bat [level]) skips login and menus and starts
         // that level's boss fight right away, as the built-in developer account (nothing is saved).
         // Level: 1-5 or street, park, market, beach, city; Level 1 when left out.
+        // An optional stage after it starts the boss at phase 1-3 (the beach: wave 1-3).
         java.util.List<String> argList = java.util.Arrays.asList(args);
         int bossArg = argList.indexOf("--boss");
         boolean devBoss = bossArg >= 0;
         String devLevel = devBoss && bossArg + 1 < args.length && !args[bossArg + 1].startsWith("--")
                 ? args[bossArg + 1] : null;
+        int devStage = 1;
+        if (devLevel != null && bossArg + 2 < args.length) {
+            try {
+                devStage = Integer.parseInt(args[bossArg + 2].trim());
+            } catch (NumberFormatException ignored) {
+                // not a stage number: start at phase / wave 1
+            }
+        }
+        final int bossStage = Math.max(1, Math.min(3, devStage));
         SwingUtilities.invokeLater(() -> {
-            UserDatabase database = new UserDatabase();
+            // Online accounts when a server address is configured, otherwise files on this PC.
+            String server = ServerConfig.url();
+            AccountStore database = server.isEmpty() ? new UserDatabase() : new OnlineAccountStore(server);
             JFrame frame = new JFrame(Constants.GAME_TITLE
                     + (devBoss ? "  [DEV: boss test - " + Game.devLevelName(devLevel) + "]" : ""));
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -42,7 +57,7 @@ public class Main {
             frame.setMinimumSize(new Dimension(Constants.WINDOW_WIDTH / 2, Constants.WINDOW_HEIGHT / 2));
             if (devBoss) {
                 Game game = new Game(database, Account.developer());
-                game.startDevBossFight(devLevel);
+                game.startDevBossFight(devLevel, bossStage);
                 frame.setContentPane(game);
                 SwingUtilities.invokeLater(game::requestFocusInWindow);
                 game.start();

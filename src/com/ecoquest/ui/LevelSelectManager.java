@@ -26,6 +26,12 @@ public class LevelSelectManager {
     public interface LevelSelectListener {
         void onBackToMenu();
         void onStartLevel(String levelName);
+
+        /** The Tutorial button (or T) on the map. */
+        void onStartTutorial();
+
+        /** The Story button (or V) on the map: replays the opening cutscene. */
+        void onReplayStory();
     }
 
     private static final String[] LEVEL_NAMES = {
@@ -79,6 +85,13 @@ public class LevelSelectManager {
     private static final PixelFont.Style GOLD_STYLE = flat(GOLD_DARK);
     private static final PixelFont.Style CLEAR_STYLE = flat(CLEAR);
 
+    private static final long LOCKED_WARNING_MS = 1600;
+    private static final Color LOCK_SHADE = new Color(38, 30, 24, 170);
+    private static final Color LOCK_METAL = new Color(0xC9CDD2);
+    private static final Color LOCK_METAL_DARK = new Color(0x6E747B);
+    private static final Color WARNING = new Color(0xC62828);
+    private static final PixelFont.Style WARNING_STYLE = flat(WARNING);
+
     private static final String[] STAR = {
         "...#...", "...#...", "..###..", "#######", ".#####.", "..###..", ".##.##.", "##...##"};
     private static final double[][] LEAVES = new double[14][];
@@ -93,15 +106,27 @@ public class LevelSelectManager {
 
     private final LevelSelectListener listener;
     private final LevelProgress progress;
+    /** True for the developer account: every level is open, for testing. */
+    private final boolean unlockAll;
+    /** Locked level the player just tried to start, and until when its warning flashes. */
+    private int lockedTry = -1;
+    private long lockedTryUntil;
     private final BufferedImage[] thumbs = new BufferedImage[LEVEL_NAMES.length];
     private Rectangle[] cards = new Rectangle[LEVEL_NAMES.length];   // thumbnail rects
     private int selectedIndex;
     private int hoveredIndex = -1;
     private int layoutW = -1, layoutH = -1;
+    /** Tutorial button, top left (mirrors the star total on the right). */
+    private final Rectangle tutorialButton = new Rectangle();
+    private boolean tutorialHover;
+    /** Story button, right of the tutorial button. */
+    private final Rectangle storyButton = new Rectangle();
+    private boolean storyHover;
 
-    public LevelSelectManager(LevelSelectListener listener, LevelProgress progress) {
+    public LevelSelectManager(LevelSelectListener listener, LevelProgress progress, boolean unlockAll) {
         this.listener = listener;
         this.progress = progress;
+        this.unlockAll = unlockAll;
         BufferedImage map = loadMapImage();
         for (int i = 0; i < thumbs.length; i++) {
             Rectangle a = ART[i];
@@ -130,9 +155,27 @@ public class LevelSelectManager {
         for (int i = 0; i < LEVEL_NAMES.length; i++) {
             if (input.isKeyJustPressed(KeyEvent.VK_1 + i)) selectedIndex = i;
         }
+        if (input.isKeyJustPressed(KeyEvent.VK_T)) {
+            listener.onStartTutorial();
+            return;
+        }
+        if (input.isKeyJustPressed(KeyEvent.VK_V)) {
+            listener.onReplayStory();
+            return;
+        }
 
         hoveredIndex = cardAt(input.getMouseX(), input.getMouseY());
+        tutorialHover = tutorialButton.contains(input.getMouseX(), input.getMouseY());
+        storyHover = storyButton.contains(input.getMouseX(), input.getMouseY());
         Point click = input.consumeMouseClick();
+        if (click != null && tutorialButton.contains(click)) {
+            listener.onStartTutorial();
+            return;
+        }
+        if (click != null && storyButton.contains(click)) {
+            listener.onReplayStory();
+            return;
+        }
         int clicked = click == null ? -1 : cardAt(click.x, click.y);
         if (clicked >= 0) {
             selectedIndex = clicked;
@@ -168,7 +211,17 @@ public class LevelSelectManager {
     }
 
     private void startSelectedLevel() {
+        if (!isUnlocked(selectedIndex)) {        // locked: shake the card and say which level opens it
+            SoundFx.play(SoundFx.Sound.ERROR);
+            lockedTry = selectedIndex;
+            lockedTryUntil = System.currentTimeMillis() + LOCKED_WARNING_MS;
+            return;
+        }
         listener.onStartLevel(LEVEL_NAMES[selectedIndex]);
+    }
+
+    private boolean isUnlocked(int i) {
+        return unlockAll || progress.unlocked(i);
     }
 
     // ------------------------------------------------------------------ layout
@@ -280,6 +333,35 @@ public class LevelSelectManager {
         g.fillRect(bx, by, boxW, boxH);
         star(g, bx + 14, by + (boxH - 16) / 2, 2, true);
         PixelFont.draw(g, total, bx + 14 + 16 + 8, by + (boxH - 14) / 2, 2, INK_STYLE);
+
+        // tutorial button, top left: "[T] TUTORIAL", plus "DONE" once it is completed
+        String label = "T  TUTORIAL";
+        String note = progress.tutorialCompleted() ? "DONE" : "";
+        int btnW = 14 + PixelFont.width(label, 2) + (note.isEmpty() ? 0 : 12 + PixelFont.width(note, 2)) + 14;
+        tutorialButton.setBounds(36, by, btnW, boxH);
+        g.setColor(BORDER_DARK);
+        g.fillRect(36 - 2, by - 2, btnW + 4, boxH + 4);
+        g.setColor(tutorialHover ? new Color(0xF8EBCB) : PARCHMENT);
+        g.fillRect(36, by, btnW, boxH);
+        int textY = by + (boxH - 14) / 2;
+        g.setColor(INK);                                    // key cap behind the "T"
+        g.fillRect(36 + 10, textY - 4, 20, 22);
+        PixelFont.draw(g, label, 36 + 14 + 1, textY, 2, INK_STYLE);
+        PixelFont.draw(g, "T", 36 + 14 + 1, textY, 2, WHITE_STYLE);
+        if (!note.isEmpty()) PixelFont.draw(g, note, 36 + 14 + PixelFont.width(label, 2) + 12, textY, 2, CLEAR_STYLE);
+
+        // story button, right of it: "[V] STORY" replays the opening
+        String storyLabel = "V  STORY";
+        int sbx = 36 + btnW + 16, sbw = 14 + PixelFont.width(storyLabel, 2) + 14;
+        storyButton.setBounds(sbx, by, sbw, boxH);
+        g.setColor(BORDER_DARK);
+        g.fillRect(sbx - 2, by - 2, sbw + 4, boxH + 4);
+        g.setColor(storyHover ? new Color(0xF8EBCB) : PARCHMENT);
+        g.fillRect(sbx, by, sbw, boxH);
+        g.setColor(INK);                                    // key cap behind the "V"
+        g.fillRect(sbx + 10, textY - 4, 20, 22);
+        PixelFont.draw(g, storyLabel, sbx + 14 + 1, textY, 2, INK_STYLE);
+        PixelFont.draw(g, "V", sbx + 14 + 1, textY, 2, WHITE_STYLE);
     }
 
     /** Elbow-shaped double-line trail between consecutive levels, with dots marching along it. */
@@ -323,9 +405,12 @@ public class LevelSelectManager {
 
     private void drawCard(Graphics2D g, int i, double t) {
         boolean selected = i == selectedIndex, hovered = i == hoveredIndex && !selected;
+        boolean locked = !isUnlocked(i);
+        boolean warning = locked && i == lockedTry && System.currentTimeMillis() < lockedTryUntil;
         int lift = selected ? -6 : hovered ? -2 : 0;
+        int shake = warning ? (int) Math.round(Math.sin(t * 60) * 4) : 0;
         Rectangle th = new Rectangle(cards[i]);
-        th.translate(0, lift);
+        th.translate(shake, lift);
         Rectangle card = new Rectangle(th.x - FRAME, th.y - HEADER, th.width + FRAME * 2, HEADER + th.height + FOOTER);
 
         // soft drop shadow (grows when lifted)
@@ -355,8 +440,13 @@ public class LevelSelectManager {
             g.fillRect(th.x, th.y, th.width, th.height);
         }
 
+        if (locked) {                            // shade the art first so the level badge stays bright
+            g.setColor(LOCK_SHADE);
+            g.fillRect(th.x, th.y, th.width, th.height);
+        }
         drawBadge(g, i, th);
         if (progress.cleared(i)) drawClearStamp(g, th);
+        if (locked) drawLock(g, i, th, warning, t);
 
         // highlight border
         if (selected) {
@@ -373,7 +463,51 @@ public class LevelSelectManager {
             g.setStroke(new BasicStroke(1));
         }
 
-        drawProgress(g, i, th, selected, t);
+        drawProgress(g, i, th, selected, locked, t);
+    }
+
+    /** Draws a padlock on a locked level's (already shaded) art, with the level that unlocks it. */
+    private void drawLock(Graphics2D g, int i, Rectangle th, boolean warning, double t) {
+        int s = th.height >= 150 ? 4 : th.height >= 110 ? 3 : 2;   // pixel size of the padlock
+        int bodyW = 12 * s, bodyH = 9 * s, shackleH = 6 * s;
+        int cx = (int) th.getCenterX();
+        int lockAndPlate = shackleH + bodyH + 8 + 15;
+        // centred, but kept below the "LV n" badge in the top-left corner
+        int top = Math.max(th.y + 34, (int) th.getCenterY() - lockAndPlate / 2);
+        int bx = cx - bodyW / 2, by = top + shackleH;
+        // shackle: an arch of bars above the body
+        g.setColor(FRAME_COLOR);
+        g.fillRect(bx + 2 * s - 1, top - 1, 8 * s + 2, 2 * s + 2);
+        g.fillRect(bx + 2 * s - 1, top - 1, 2 * s + 2, shackleH + 2);
+        g.fillRect(bx + 8 * s - 1, top - 1, 2 * s + 2, shackleH + 2);
+        g.setColor(LOCK_METAL);
+        g.fillRect(bx + 2 * s, top, 8 * s, 2 * s);
+        g.fillRect(bx + 2 * s, top, 2 * s, shackleH);
+        g.fillRect(bx + 8 * s, top, 2 * s, shackleH);
+        g.setColor(LOCK_METAL_DARK);
+        g.fillRect(bx + 4 * s, top + 2 * s, 4 * s, s);
+        // body with a keyhole
+        g.setColor(FRAME_COLOR);
+        g.fillRect(bx - 2, by - 2, bodyW + 4, bodyH + 4);
+        g.setColor(warning && Math.sin(t * 20) > 0 ? WARNING : GOLD);
+        g.fillRect(bx, by, bodyW, bodyH);
+        g.setColor(new Color(0xFFE27A));
+        g.fillRect(bx, by, bodyW, s);
+        g.setColor(GOLD_DARK);
+        g.fillRect(bx, by + bodyH - s, bodyW, s);
+        g.setColor(FRAME_COLOR);
+        g.fillRect(cx - s, by + 3 * s, 2 * s, 2 * s);
+        g.fillRect(cx - s / 2, by + 5 * s, Math.max(1, s), 2 * s);
+
+        // "CLEAR LV n FIRST" on a plate under the lock
+        String text = "CLEAR LV " + i + " FIRST";
+        int tw = PixelFont.width(text, 1);
+        int px = cx - tw / 2 - 6, py = by + bodyH + 8;
+        g.setColor(FRAME_COLOR);
+        g.fillRect(px - 1, py - 1, tw + 14, 15);
+        g.setColor(warning ? new Color(0xFDECEA) : PARCHMENT);
+        g.fillRect(px, py, tw + 12, 13);
+        PixelFont.draw(g, text, px + 6, py + 3, 1, warning ? WARNING_STYLE : INK_STYLE);
     }
 
     private void drawBadge(Graphics2D g, int i, Rectangle th) {
@@ -401,7 +535,7 @@ public class LevelSelectManager {
     }
 
     /** Stars on the left; best cleanliness as a bar on the right. */
-    private void drawProgress(Graphics2D g, int i, Rectangle th, boolean selected, double t) {
+    private void drawProgress(Graphics2D g, int i, Rectangle th, boolean selected, boolean locked, double t) {
         int y = th.y + th.height + FRAME + BASE_STRIP + 10;
         int stars = progress.stars(i);
         for (int s = 0; s < LevelProgress.MAX_STARS; s++) {
@@ -411,13 +545,13 @@ public class LevelSelectManager {
         }
 
         int best = progress.best(i);
-        String text = best == LevelProgress.NOT_PLAYED ? "NEW" : "BEST " + best + "%";
+        String text = locked ? "LOCKED" : best == LevelProgress.NOT_PLAYED ? "NEW" : "BEST " + best + "%";
         int barW = Math.min(110, th.width - 3 * 20 - PixelFont.width(text, 1) - 24);
         int barX = th.x + th.width - barW, barY = y + 4;
         g.setColor(PARCHMENT);   // keep the trail from crossing the label
         g.fillRect(barX - 12 - PixelFont.width(text, 1), barY - 3, PixelFont.width(text, 1) + 8, 13);
         PixelFont.draw(g, text, barX - 8 - PixelFont.width(text, 1), barY, 1,
-                best == LevelProgress.NOT_PLAYED ? GOLD_STYLE : INK_STYLE);
+                locked ? INK_SOFT_STYLE : best == LevelProgress.NOT_PLAYED ? GOLD_STYLE : INK_STYLE);
         if (barW > 10) {
             g.setColor(INK);
             g.fillRect(barX, barY - 1, barW, 9);
@@ -460,7 +594,7 @@ public class LevelSelectManager {
     }
 
     private void drawFooter(Graphics2D g, int width, int height) {
-        String hint = "CLICK A REGION TO PLAY  •  ARROWS OR 1-5 TO SELECT  •  ENTER TO START  •  ESC TO MENU";
+        String hint = "CLICK A REGION TO PLAY  •  ARROWS OR 1-5 TO SELECT  •  ENTER TO START  •  T TUTORIAL  •  ESC TO MENU";
         PixelFont.draw(g, hint, (width - PixelFont.width(hint, 1)) / 2, height - 30, 1, INK_STYLE);
         String rule = "★ CLEAR  ★★ " + LevelProgress.TWO_STAR_CLEANLINESS + "%+ CLEANLINESS  ★★★ "
                 + LevelProgress.THREE_STAR_CLEANLINESS + "%+ CLEANLINESS";

@@ -329,6 +329,12 @@ public final class PixelFont {
     public static final Icon STAR_SHADOW = new Icon(pal(
             'h', new Color(8, 12, 18), 'y', new Color(8, 12, 18), 'd', new Color(8, 12, 18)), STAR_ROWS);
 
+    /** Healing potion bottle (7 x 9), the same as the shop's. */
+    public static final Icon POTION = new Icon(pal(
+            'o', new Color(0x23303A), 'K', new Color(0xA8743F), 'W', new Color(0xDCEFF2),
+            'h', Color.WHITE, 'R', new Color(0xE5484D)),
+            "..ooo..", "..oKo..", "..oWo..", ".oWWWo.", "oWhRRWo", "oWRRRWo", "oWRRRWo", ".oWWWo.", "..ooo..");
+
     public static void drawIcon(Graphics2D g, Icon icon, int x, int y, int scale) {
         for (int r = 0; r < icon.rows.length; r++) {
             String row = icon.rows[r];

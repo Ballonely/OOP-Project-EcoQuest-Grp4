@@ -20,9 +20,17 @@ import java.util.Map;
  * Renders and handles navigation for the equipment shop.
  *
  * <p>The screen shares the parchment look and the {@link PixelFont} lettering of the level select:
- * a striped market awning, a 3 x 2 grid of item cards with pixel-art icons, a detail panel for the
- * focused item and a footer with the controls. Purchases, equipped gear and potions live in a
+ * a striped market awning, item cards with pixel-art icons (the three bags and potions on the top
+ * row; shoes, gloves, the water bottle and scanners on the bottom row), a detail panel for the
+ * focused item and a footer with the controls. Purchases, upgrade levels, potions and scanner charges live in a
  * {@link ShopInventory} so they survive a restart and apply to every level.
+ *
+ * <p>Pricing follows what a level pays (see the reward constants in Config): ₱1 per pick-up, ₱3
+ * (₱6 hazardous) per correct sort, ₱50 for clearing a level, and a boss bonus that grows with the
+ * level. With 35 / 45 / 55 / 65 (+48 boss-wave) / 75 pieces of litter, that is roughly ₱320, ₱390,
+ * ₱490, ₱590 and ₱650 per level, around ₱2,450 for one pass of the campaign. Fully upgrading the
+ * shoes (₱1,150), gloves (₱1,030) and water bottle (₱910) plus the large bag (₱450) costs more
+ * than one pass, so players have to choose what to buy first and replay levels to max out.
  */
 public class ShopManager {
 
@@ -32,8 +40,25 @@ public class ShopManager {
     }
 
     private enum ItemType {
-        SMALL_BAG, MEDIUM_BAG, LARGE_BAG, SHOES, GLOVES, POTION
+        SMALL_BAG, MEDIUM_BAG, LARGE_BAG, SHOES, GLOVES, STAMINA, POTION, SCANNER
     }
+
+    // ------------------------------------------------------------------ upgrades and prices
+    /** Shoes: +2% move speed per level, +10% at level 5. */
+    public static final int SHOE_SPEED_PERCENT_PER_LEVEL = 2;
+    /** Gloves: +3 pickup range per level, +15 at level 5 (the base range is 13). */
+    public static final int GLOVE_RANGE_PER_LEVEL = 3;
+    /** Water bottle: +0.5 s of running (stamina) per level, +2.5 s at level 5 (the base is 3 s). */
+    public static final double STAMINA_SECONDS_PER_LEVEL = 0.5;
+    /** Price of each upgrade level, index 0 = level 1. */
+    private static final int[] SHOE_PRICES = {80, 140, 210, 300, 420};
+    private static final int[] GLOVE_PRICES = {70, 120, 190, 270, 380};
+    private static final int[] STAMINA_PRICES = {60, 110, 170, 240, 330};
+    private static final int SMALL_BAG_PRICE = 120;
+    private static final int MEDIUM_BAG_PRICE = 260;
+    private static final int LARGE_BAG_PRICE = 450;
+    private static final int POTION_PRICE = 60;
+    private static final int SCANNER_PRICE = 40;
 
     private static final class ShopItem {
         final String name;
@@ -62,10 +87,16 @@ public class ShopManager {
     private static final int CARD_GAP = 20;
     private static final int[] ROW_Y = {176, 408};
     private static final int GRID_RIGHT = GRID_X + CARD_W * 3 + CARD_GAP * 2;
-    private static final Rectangle[] CARD_BOUNDS = new Rectangle[6];
+    /** Item indices per row: the three bags and potions on top, the gear and scanners below. */
+    private static final int[][] ROWS = {{0, 1, 2, 6}, {3, 4, 5, 7}};
+    private static final Rectangle[] CARD_BOUNDS = new Rectangle[8];
     static {
-        for (int i = 0; i < CARD_BOUNDS.length; i++) {
-            CARD_BOUNDS[i] = new Rectangle(GRID_X + (i % 3) * (CARD_W + CARD_GAP), ROW_Y[i / 3], CARD_W, CARD_H);
+        for (int r = 0; r < ROWS.length; r++) {
+            int n = ROWS[r].length;
+            int w = (GRID_RIGHT - GRID_X - CARD_GAP * (n - 1)) / n;
+            for (int c = 0; c < n; c++) {
+                CARD_BOUNDS[ROWS[r][c]] = new Rectangle(GRID_X + c * (w + CARD_GAP), ROW_Y[r], w, CARD_H);
+            }
         }
     }
     private static final Rectangle DESCRIPTION_BOUNDS = new Rectangle(GRID_X, 636, GRID_RIGHT - GRID_X, 68);
@@ -153,6 +184,26 @@ public class ShopManager {
             "...oCCCCCCCCCo..",
             "....ooooooooo...");
 
+    private static final PixelFont.Icon WATER_BOTTLE_ICON = new PixelFont.Icon(pal(
+            'o', 0x1C2A36, 'K', 0x2E8B47, 'k', 0x6BD08A, 'B', 0x6EC6F0, 'h', 0xDDF4FF,
+            'W', 0x3F8FBF, 'L', 0xF4D35E),
+            "......oooo......",
+            ".....oKKKKo.....",
+            ".....okKKKo.....",
+            "......oooo......",
+            ".....oBhBBo.....",
+            "....oBBhBBBo....",
+            "....oBhBBBBo....",
+            "....oBhBBBBo....",
+            "....oLLLLLLo....",
+            "....oLLLLLLo....",
+            "....oBhBBBWo....",
+            "....oBhBBBWo....",
+            "....oBBBBBWo....",
+            "....oWBBBWWo....",
+            ".....oWWWWo.....",
+            "......oooo......");
+
     private static final PixelFont.Icon POTION_ICON = new PixelFont.Icon(pal(
             'o', 0x23303A, 'K', 0xA8743F, 'W', 0xDCEFF2, 'h', 0xFFFFFF,
             'R', 0xE5484D, 'w', 0xFFFFFF),
@@ -172,6 +223,34 @@ public class ShopManager {
             "...oWRRRRRRWo...",
             "....oWWWWWWo....",
             ".....oooooo.....");
+
+    private static final PixelFont.Icon SCANNER_ICON = new PixelFont.Icon(pal(
+            'o', 0x23303A, 'r', 0xFF5A5A, 'B', 0x2BB3A3, 'h', 0xA8F0E6, 'b', 0x1E8577,
+            'd', 0x15625A, 'S', 0x0D2B33, 'g', 0x7CFFB2),
+            "..........ooo...",
+            "..........oro...",
+            "..........ooo...",
+            "...........o....",
+            "...oooooooooo...",
+            "..oBhhhhhhhhBo..",
+            "..oBooooooooBo..",
+            "..oBoSgSSSSoBo..",
+            "..oBoSSgSgSoBo..",
+            "..oBoSSSgSSoBo..",
+            "..oBooooooooBo..",
+            "..oBBBrBBdBBBo..",
+            "...oBBBBBBBBo...",
+            "....oBbbbbBo....",
+            "....oBbbbbBo....",
+            ".....oooooo.....");
+
+    /** Mini scanner for the scanner pouch counter and the scanner card's pips (7 x 9). */
+    private static final String[] MINI_SCANNER_ROWS = {
+        ".....o.", "....o..", "ooooooo", "oSSSSSo", "oSgSgSo", "oSSSSSo", "oBBrBBo", ".oBBBo.", "..ooo.."};
+    private static final PixelFont.Icon MINI_SCANNER_FULL = new PixelFont.Icon(pal(
+            'o', 0x23303A, 'S', 0x0D2B33, 'g', 0x7CFFB2, 'B', 0x2BB3A3, 'r', 0xFF5A5A), MINI_SCANNER_ROWS);
+    private static final PixelFont.Icon MINI_SCANNER_EMPTY = new PixelFont.Icon(pal(
+            'o', 0x9C7A46, 'S', 0xEFDCB4, 'g', 0xEFDCB4, 'B', 0xEFDCB4, 'r', 0xEFDCB4), MINI_SCANNER_ROWS);
 
     private static final PixelFont.Icon COIN_ICON = new PixelFont.Icon(pal(
             'o', 0x6E4210, 'Y', 0xFFC931, 'y', 0xFFE27A, 'D', 0xC98A12),
@@ -218,24 +297,30 @@ public class ShopManager {
     public ShopManager(ShopListener listener, ShopInventory inventory) {
         this.listener = listener;
         this.inventory = inventory == null ? ShopInventory.inMemory() : inventory;
-        items.add(new ShopItem("Small Trash Bag", "+1 storage slot", "Capacity +1",
+        items.add(new ShopItem("Small Trash Bag", "+1 bag slot", "Capacity +1",
                 "Adds one storage slot to your default five-slot trash bag.",
-                100, ItemType.SMALL_BAG));
-        items.add(new ShopItem("Medium Trash Bag", "+2 storage slots", "Capacity +2",
+                SMALL_BAG_PRICE, ItemType.SMALL_BAG));
+        items.add(new ShopItem("Medium Trash Bag", "+2 bag slots", "Capacity +2",
                 "Adds two storage slots to your default five-slot trash bag.",
-                229, ItemType.MEDIUM_BAG));
-        items.add(new ShopItem("Large Trash Bag", "+3 storage slots", "Capacity +3",
+                MEDIUM_BAG_PRICE, ItemType.MEDIUM_BAG));
+        items.add(new ShopItem("Large Trash Bag", "+3 bag slots", "Capacity +3",
                 "Adds three storage slots to your default five-slot trash bag.",
-                409, ItemType.LARGE_BAG));
-        items.add(new ShopItem("Running Shoes", "Run 25% faster", "Speed +25%",
-                "Lightweight running shoes help you move around the neighborhood faster.",
-                189, ItemType.SHOES));
-        items.add(new ShopItem("Heavy-Duty Gloves", "Improved scanning", "Scan range 13 -> 21",
-                "Improves your scanning range so you can spot litter from farther away.",
-                150, ItemType.GLOVES));
+                LARGE_BAG_PRICE, ItemType.LARGE_BAG));
+        items.add(new ShopItem("Shoes", "Move faster", "",
+                "Each upgrade adds +2% move speed, up to +10% at level 5. Works in every level.",
+                0, ItemType.SHOES));
+        items.add(new ShopItem("Heavy-Duty Gloves", "Reach farther", "",
+                "Each upgrade adds +3 pickup range (base 13), up to +15 at level 5.",
+                0, ItemType.GLOVES));
+        items.add(new ShopItem("Water Bottle", "Run longer", "",
+                "Hold SHIFT to run (3s of stamina). Each upgrade adds +0.5s, up to +2.5s at level 5.",
+                0, ItemType.STAMINA));
         items.add(new ShopItem("Healing Potion", "Heals 1 heart", "",
                 "Use H during a level to restore one heart. You can carry up to five.",
-                50, ItemType.POTION));
+                POTION_PRICE, ItemType.POTION));
+        items.add(new ShopItem("Litter Scanner", "Finds litter", "",
+                "Press F in a level to mark nearby litter for 10 seconds. Carry up to five charges.",
+                SCANNER_PRICE, ItemType.SCANNER));
     }
 
     // ------------------------------------------------------------------ input
@@ -279,19 +364,46 @@ public class ShopManager {
         }
     }
 
+    /** Left/right wraps within a row; up/down jumps to the card in the other row nearest in x. */
     private void moveSelection(int dx, int dy) {
-        int column = selectedIndex % 3;
-        int row = selectedIndex / 3;
-        column = (column + dx + 3) % 3;
-        row = (row + dy + 2) % 2;
-        selectedIndex = row * 3 + column;
+        int row = 0, column = 0;
+        for (int r = 0; r < ROWS.length; r++) {
+            for (int c = 0; c < ROWS[r].length; c++) {
+                if (ROWS[r][c] == selectedIndex) { row = r; column = c; }
+            }
+        }
+        if (dx != 0) {
+            int n = ROWS[row].length;
+            selectedIndex = ROWS[row][(column + dx + n) % n];
+            return;
+        }
+        int[] target = ROWS[(row + dy + ROWS.length) % ROWS.length];
+        double x = CARD_BOUNDS[selectedIndex].getCenterX();
+        int best = target[0];
+        for (int index : target) {
+            if (Math.abs(CARD_BOUNDS[index].getCenterX() - x) < Math.abs(CARD_BOUNDS[best].getCenterX() - x)) {
+                best = index;
+            }
+        }
+        selectedIndex = best;
     }
 
     private void activateSelected() {
         ShopItem item = items.get(selectedIndex);
-        if (item.type == ItemType.POTION) {
-            buyPotion(item);
-            return;
+        switch (item.type) {
+            case POTION -> {
+                buyConsumable(item, inventory.getPotions(), ShopInventory.MAX_POTIONS, "Your potion pouch is full.");
+                return;
+            }
+            case SCANNER -> {
+                buyConsumable(item, inventory.getScanners(), ShopInventory.MAX_SCANNERS, "Your scanner pouch is full.");
+                return;
+            }
+            case SHOES, GLOVES, STAMINA -> {
+                buyUpgrade(item);
+                return;
+            }
+            default -> { }
         }
         if (isOwned(item.type)) {
             if (isEquipped(item.type)) {
@@ -303,38 +415,112 @@ public class ShopManager {
             }
             return;
         }
-        if (money < item.price) {
-            say("Not enough money! Need ₱" + (item.price - money) + " more.", false);
-            return;
-        }
-
-        int newBalance = money - item.price;
-        if (!listener.onMoneyChanged(newBalance)) {
-            say("Purchase cancelled because your balance could not be saved.", false);
-            return;
-        }
-        money = newBalance;
+        if (!pay(item.price)) return;
         inventory.addOwned(item.type.name());
         equip(item.type);
         say(item.name + " purchased and equipped.", true);
     }
 
-    private void buyPotion(ShopItem item) {
-        int potions = inventory.getPotions();
-        if (potions >= ShopInventory.MAX_POTIONS) {
-            say("Your potion pouch is full.", false);
-        } else if (money < item.price) {
-            say("Not enough money! Need ₱" + (item.price - money) + " more.", false);
-        } else {
-            int newBalance = money - item.price;
-            if (!listener.onMoneyChanged(newBalance)) {
-                say("Purchase cancelled because your balance could not be saved.", false);
-                return;
-            }
-            money = newBalance;
-            inventory.setPotions(potions + 1);
-            say("Healing Potion purchased.", true);
+    /** Potions and scanner charges: one per purchase, up to {@code max} carried. */
+    private void buyConsumable(ShopItem item, int count, int max, String fullMessage) {
+        if (count >= max) {
+            say(fullMessage, false);
+            return;
         }
+        if (!pay(item.price)) return;
+        if (item.type == ItemType.SCANNER) inventory.setScanners(count + 1);
+        else inventory.setPotions(count + 1);
+        say(item.name + " purchased. (" + (count + 1) + "/" + max + ")", true);
+    }
+
+    /** Shoes, gloves and the water bottle: each purchase raises the level by one, up to level 5. */
+    private void buyUpgrade(ShopItem item) {
+        int level = upgradeLevel(item.type);
+        if (level >= ShopInventory.MAX_UPGRADE_LEVEL) {
+            say(item.name + ": fully upgraded.", false);
+            return;
+        }
+        if (!pay(priceOf(item))) return;
+        int next = level + 1;
+        switch (item.type) {
+            case SHOES -> inventory.setShoesLevel(next);
+            case GLOVES -> inventory.setGlovesLevel(next);
+            default -> inventory.setStaminaLevel(next);
+        }
+        say(item.name + " level " + next + ": " + effectText(item.type, next) + "!", true);
+    }
+
+    /** Takes {@code price} from the wallet; false (with a message) when short or the save failed. */
+    private boolean pay(int price) {
+        if (money < price) {
+            say("Not enough money! Need ₱" + (price - money) + " more.", false);
+            return false;
+        }
+        int newBalance = money - price;
+        if (!listener.onMoneyChanged(newBalance)) {
+            say("Purchase cancelled because your balance could not be saved.", false);
+            return false;
+        }
+        money = newBalance;
+        return true;
+    }
+
+    private static boolean isUpgrade(ItemType type) {
+        return type == ItemType.SHOES || type == ItemType.GLOVES || type == ItemType.STAMINA;
+    }
+
+    private static boolean isConsumable(ItemType type) {
+        return type == ItemType.POTION || type == ItemType.SCANNER;
+    }
+
+    private int upgradeLevel(ItemType type) {
+        return switch (type) {
+            case SHOES -> inventory.getShoesLevel();
+            case GLOVES -> inventory.getGlovesLevel();
+            case STAMINA -> inventory.getStaminaLevel();
+            default -> 0;
+        };
+    }
+
+    private boolean upgradeMaxed(ItemType type) {
+        return upgradeLevel(type) >= ShopInventory.MAX_UPGRADE_LEVEL;
+    }
+
+    private int consumableCount(ItemType type) {
+        return type == ItemType.SCANNER ? inventory.getScanners() : inventory.getPotions();
+    }
+
+    private static int consumableMax(ItemType type) {
+        return type == ItemType.SCANNER ? ShopInventory.MAX_SCANNERS : ShopInventory.MAX_POTIONS;
+    }
+
+    private boolean pouchFull(ItemType type) {
+        return isConsumable(type) && consumableCount(type) >= consumableMax(type);
+    }
+
+    /** What the next purchase costs: the next upgrade level for shoes, gloves and the bottle. */
+    private int priceOf(ShopItem item) {
+        if (!isUpgrade(item.type)) return item.price;
+        int level = Math.min(upgradeLevel(item.type), ShopInventory.MAX_UPGRADE_LEVEL - 1);
+        return switch (item.type) {
+            case SHOES -> SHOE_PRICES[level];
+            case GLOVES -> GLOVE_PRICES[level];
+            default -> STAMINA_PRICES[level];
+        };
+    }
+
+    /** "Speed +6%" / "Range +9" / "Run +1.5s" for an upgrade level. */
+    private static String effectText(ItemType type, int level) {
+        return switch (type) {
+            case SHOES -> "Speed +" + level * SHOE_SPEED_PERCENT_PER_LEVEL + "%";
+            case GLOVES -> "Range +" + level * GLOVE_RANGE_PER_LEVEL;
+            default -> "Run +" + seconds(staminaBonus(level));
+        };
+    }
+
+    /** 1.5 -> "1.5s", 2.0 -> "2s". */
+    private static String seconds(double s) {
+        return (s == Math.rint(s) ? String.valueOf((int) s) : String.valueOf(s)) + "s";
     }
 
     private void say(String text, boolean good) {
@@ -343,34 +529,25 @@ public class ShopManager {
         messageAt = System.currentTimeMillis();
     }
 
+    /** Only bags are equipped; shoes, gloves and the bottle work as soon as they reach level 1. */
     private void equip(ItemType type) {
-        switch (type) {
-            case SMALL_BAG, MEDIUM_BAG, LARGE_BAG -> inventory.setEquippedBag(type.name());
-            case SHOES -> inventory.setShoesEquipped(true);
-            case GLOVES -> inventory.setGlovesEquipped(true);
-            case POTION -> { }
-        }
+        inventory.setEquippedBag(type.name());
     }
 
     private void unequip(ItemType type) {
-        switch (type) {
-            case SMALL_BAG, MEDIUM_BAG, LARGE_BAG -> inventory.setEquippedBag("");
-            case SHOES -> inventory.setShoesEquipped(false);
-            case GLOVES -> inventory.setGlovesEquipped(false);
-            case POTION -> { }
-        }
+        inventory.setEquippedBag("");
     }
 
     private boolean isOwned(ItemType type) {
+        if (isUpgrade(type)) return upgradeLevel(type) > 0;
         return inventory.owns(type.name());
     }
 
     private boolean isEquipped(ItemType type) {
         return switch (type) {
             case SMALL_BAG, MEDIUM_BAG, LARGE_BAG -> inventory.getEquippedBag().equals(type.name());
-            case SHOES -> inventory.isShoesEquipped();
-            case GLOVES -> inventory.isGlovesEquipped();
-            case POTION -> false;
+            case SHOES, GLOVES, STAMINA -> upgradeLevel(type) > 0;
+            case POTION, SCANNER -> false;
         };
     }
 
@@ -388,8 +565,28 @@ public class ShopManager {
         return 0;
     }
 
-    public boolean hasRunningShoes() { return isOwned(ItemType.SHOES) && inventory.isShoesEquipped(); }
-    public boolean hasGloves() { return isOwned(ItemType.GLOVES) && inventory.isGlovesEquipped(); }
+    /** Shoes upgrade level, 0 (none) to 5. */
+    public int getShoesLevel() { return inventory.getShoesLevel(); }
+    /** Gloves upgrade level, 0 (none) to 5. */
+    public int getGlovesLevel() { return inventory.getGlovesLevel(); }
+    /** Water bottle (stamina) upgrade level, 0 (none) to 5. */
+    public int getStaminaLevel() { return inventory.getStaminaLevel(); }
+
+    /** Extra seconds of running for a water bottle level: 0 at level 0, +2.5 s at level 5. */
+    public static double staminaBonus(int level) {
+        return Math.max(0, Math.min(ShopInventory.MAX_UPGRADE_LEVEL, level)) * STAMINA_SECONDS_PER_LEVEL;
+    }
+
+    /** Speed multiplier for a shoes level: 1.0 at level 0, 1.10 at level 5. */
+    public static double shoeSpeedMultiplier(int level) {
+        int clamped = Math.max(0, Math.min(ShopInventory.MAX_UPGRADE_LEVEL, level));
+        return 1 + clamped * SHOE_SPEED_PERCENT_PER_LEVEL / 100.0;
+    }
+
+    /** Extra pickup range for a gloves level: 0 at level 0, +15 at level 5. */
+    public static int gloveRangeBonus(int level) {
+        return Math.max(0, Math.min(ShopInventory.MAX_UPGRADE_LEVEL, level)) * GLOVE_RANGE_PER_LEVEL;
+    }
 
     /** Name of the equipped bag, or null when the default bag is used. */
     public String getEquippedBagName() {
@@ -408,6 +605,24 @@ public class ShopManager {
 
     public int getPotionCount() { return inventory.getPotions(); }
     public int getMaxPotions() { return ShopInventory.MAX_POTIONS; }
+
+    /** Gives free potions (the tutorial reward), up to the pouch limit. Returns how many fit. */
+    public int addPotions(int count) {
+        int before = inventory.getPotions();
+        inventory.setPotions(before + Math.max(0, count));
+        return inventory.getPotions() - before;
+    }
+
+    /** Uses one scanner charge; false when none are left. */
+    public boolean consumeScanner() {
+        int scanners = inventory.getScanners();
+        if (scanners <= 0) return false;
+        inventory.setScanners(scanners - 1);
+        return true;
+    }
+
+    public int getScannerCount() { return inventory.getScanners(); }
+    public int getMaxScanners() { return ShopInventory.MAX_SCANNERS; }
 
     // ------------------------------------------------------------------ render
 
@@ -497,6 +712,14 @@ public class ShopManager {
         PixelFont.drawIcon(g, BOTTLE_FULL, GRID_X + 14, 84 + 8, 3);
         PixelFont.draw(g, pouch, GRID_X + 14 + 21 + 10, 84 + 12, 3, INK_STYLE);
 
+        // scanner pouch, next to the potion pouch
+        String scans = getScannerCount() + " / " + ShopInventory.MAX_SCANNERS;
+        int scanX = GRID_X + pouchW + 16;
+        int scanW = 14 + 21 + 10 + PixelFont.width(scans, 3) + 16;
+        plate(g, scanX, 84, scanW, 44);
+        PixelFont.drawIcon(g, MINI_SCANNER_FULL, scanX + 14, 84 + 8, 3);
+        PixelFont.draw(g, scans, scanX + 14 + 21 + 10, 84 + 12, 3, INK_STYLE);
+
         // wallet, top right
         String balance = "₱" + money;
         int walletW = 14 + 24 + 10 + PixelFont.width(balance, 3) + 16;
@@ -529,10 +752,13 @@ public class ShopManager {
         g.fillRect(b.x, b.y + 44, b.width, 2);
         g.setColor(accent(item.type));
         g.fillRect(b.x, b.y, 6, 44);
-        PixelFont.draw(g, item.name, b.x + 18, b.y + 12, 3, INK_STYLE);
+        if (PixelFont.width(item.name, 3) <= b.width - 30) PixelFont.draw(g, item.name, b.x + 18, b.y + 12, 3, INK_STYLE);
+        else PixelFont.draw(g, item.name, b.x + 18, b.y + 15, 2, INK_STYLE);   // long name on a narrow card
 
-        // icon tile
-        Rectangle tile = new Rectangle(b.x + 16, b.y + 58, 96, 96);
+        // icon tile (a little smaller on the narrower bottom-row cards)
+        boolean narrow = b.width < CARD_W;
+        int tileSize = narrow ? 84 : 96;
+        Rectangle tile = new Rectangle(b.x + 16, b.y + 58, tileSize, tileSize);
         g.setColor(FRAME_COLOR);
         g.fillRect(tile.x - 2, tile.y - 2, tile.width + 4, tile.height + 4);
         g.setColor(tileColor(item.type));
@@ -545,14 +771,20 @@ public class ShopManager {
         int ix = tile.x + (tile.width - icon.w() * s) / 2;
         int iy = tile.y + tile.height - icon.h() * s - 2 + bob;
         PixelFont.drawIcon(g, icon, ix, iy, s);
-        if (isEquipped(item.type)) drawCheckBadge(g, tile.x + tile.width - 16, tile.y - 8);
-        if (item.type == ItemType.POTION && getPotionCount() > 0) {
-            drawCountBadge(g, "X" + getPotionCount(), tile.x + tile.width, tile.y - 8);
+        if (isUpgrade(item.type)) {
+            if (upgradeLevel(item.type) > 0) {
+                drawCountBadge(g, "LV" + upgradeLevel(item.type), tile.x + tile.width, tile.y - 8);
+            }
+        } else if (isEquipped(item.type)) {
+            drawCheckBadge(g, tile.x + tile.width - 16, tile.y - 8);
+        }
+        if (isConsumable(item.type) && consumableCount(item.type) > 0) {
+            drawCountBadge(g, "X" + consumableCount(item.type), tile.x + tile.width, tile.y - 8);
         }
 
-        // stat, detail chip, slot / potion pips
-        int tx = tile.x + tile.width + 16;
-        PixelFont.draw(g, item.stat, tx, b.y + 60, 2, INK_STYLE);
+        // stat, detail chip, slot label / pouch pips / upgrade pips
+        int tx = tile.x + tile.width + (narrow ? 18 : 16);   // clears the LV / count badge
+        PixelFont.draw(g, statOf(item), tx, b.y + 60, 2, INK_STYLE);
         String detail = detailOf(item);
         int chipW = PixelFont.width(detail, 2) + 12;
         g.setColor(CHIP_BORDER);
@@ -564,6 +796,13 @@ public class ShopManager {
             for (int p = 0; p < ShopInventory.MAX_POTIONS; p++) {
                 PixelFont.drawIcon(g, p < getPotionCount() ? BOTTLE_FULL : BOTTLE_EMPTY, tx + p * 26, b.y + 116, 3);
             }
+        } else if (item.type == ItemType.SCANNER) {
+            for (int p = 0; p < ShopInventory.MAX_SCANNERS; p++) {
+                PixelFont.drawIcon(g, p < getScannerCount() ? MINI_SCANNER_FULL : MINI_SCANNER_EMPTY,
+                        tx + p * 26, b.y + 116, 3);
+            }
+        } else if (isUpgrade(item.type)) {
+            drawLevelPips(g, tx, b.y + 120, upgradeLevel(item.type), accent(item.type));
         } else {
             PixelFont.draw(g, slotLabel(item.type), tx, b.y + 124, 2, INK_SOFT_STYLE);
         }
@@ -587,11 +826,25 @@ public class ShopManager {
     }
 
     private void drawCardButton(Graphics2D g, Rectangle button, ShopItem item) {
-        boolean potionFull = item.type == ItemType.POTION && getPotionCount() >= ShopInventory.MAX_POTIONS;
         String label;
         Color fill;
         PixelFont.Style style;
-        if (isEquipped(item.type)) {
+        int price = priceOf(item);
+        if (isUpgrade(item.type)) {
+            if (upgradeMaxed(item.type)) {
+                label = "MAX LEVEL";
+                fill = GREEN;
+                style = LIGHT_STYLE;
+            } else if (money < price) {
+                label = "NEED ₱" + (price - money) + " MORE";
+                fill = LOCKED;
+                style = RED_STYLE;
+            } else {
+                label = (isOwned(item.type) ? "UPGRADE  ₱" : "BUY  ₱") + price;
+                fill = GOLD;
+                style = INK_STYLE;
+            }
+        } else if (isEquipped(item.type)) {
             label = "EQUIPPED";
             fill = GREEN;
             style = LIGHT_STYLE;
@@ -599,7 +852,7 @@ public class ShopManager {
             label = "EQUIP";
             fill = BLUE;
             style = LIGHT_STYLE;
-        } else if (potionFull) {
+        } else if (pouchFull(item.type)) {
             label = "POUCH FULL";
             fill = LOCKED;
             style = INK_SOFT_STYLE;
@@ -631,7 +884,13 @@ public class ShopManager {
     }
 
     private String actionHint(ShopItem item, String verb) {
-        if (item.type == ItemType.POTION && getPotionCount() >= ShopInventory.MAX_POTIONS) return "POUCH FULL";
+        if (pouchFull(item.type)) return "POUCH FULL";
+        if (isUpgrade(item.type)) {
+            if (upgradeMaxed(item.type)) return "FULLY UPGRADED";
+            int price = priceOf(item);
+            if (money < price) return "NEED ₱" + (price - money) + " MORE";
+            return verb + ": " + (isOwned(item.type) ? "UPGRADE" : "BUY") + " FOR ₱" + price;
+        }
         if (isEquipped(item.type)) return verb + ": UNEQUIP";
         if (isOwned(item.type)) return verb + ": EQUIP";
         if (money < item.price) return "NEED ₱" + (item.price - money) + " MORE";
@@ -639,7 +898,7 @@ public class ShopManager {
     }
 
     private void drawFooter(Graphics2D g) {
-        String hint = "ARROWS: SELECT  •  ENTER: BUY / EQUIP  •  ESC: BACK";
+        String hint = "ARROWS: SELECT  •  ENTER: BUY / UPGRADE / EQUIP  •  ESC: BACK";
         PixelFont.draw(g, hint, GRID_X, CLOSE_BOUNDS.y + (CLOSE_BOUNDS.height - 14) / 2, 2, INK_STYLE);
         drawButton(g, CLOSE_BOUNDS, "CLOSE  [ESC]", closeHovered ? WOOD_LIGHT : WOOD, LIGHT_STYLE);
     }
@@ -678,6 +937,21 @@ public class ShopManager {
         PixelFont.drawIcon(g, CHECK_ICON, x + 4, y + 5, 2);
     }
 
+    /** Five chunky squares, the first {@code level} filled with {@code fill}. */
+    private static void drawLevelPips(Graphics2D g, int x, int y, int level, Color fill) {
+        for (int i = 0; i < ShopInventory.MAX_UPGRADE_LEVEL; i++) {
+            int px = x + i * 26;
+            g.setColor(FRAME_COLOR);
+            g.fillRect(px, y, 20, 18);
+            g.setColor(i < level ? fill : PARCHMENT_DARK);
+            g.fillRect(px + 2, y + 2, 16, 14);
+            if (i < level) {
+                g.setColor(mix(fill, Color.WHITE, 0.4));
+                g.fillRect(px + 2, y + 2, 16, 3);
+            }
+        }
+    }
+
     /** Small dark bubble with white text, right edge at {@code right}. */
     private static void drawCountBadge(Graphics2D g, String text, int right, int y) {
         int w = PixelFont.width(text, 2) + 10;
@@ -706,10 +980,24 @@ public class ShopManager {
 
     // ------------------------------------------------------------------ item visuals
 
+    /** The card's headline: the current upgrade effect for shoes, gloves and the bottle. */
+    private String statOf(ShopItem item) {
+        if (isUpgrade(item.type) && isOwned(item.type)) return effectText(item.type, upgradeLevel(item.type));
+        return item.stat;
+    }
+
     private String detailOf(ShopItem item) {
-        return item.type == ItemType.POTION
-                ? "You have " + getPotionCount() + "/" + ShopInventory.MAX_POTIONS
-                : item.detail;
+        if (isConsumable(item.type)) return "Have " + consumableCount(item.type) + "/" + consumableMax(item.type);
+        if (isUpgrade(item.type)) {
+            if (upgradeMaxed(item.type)) return "Max level";
+            int next = upgradeLevel(item.type) + 1;
+            return switch (item.type) {
+                case SHOES -> "Next +" + next * SHOE_SPEED_PERCENT_PER_LEVEL + "%";
+                case GLOVES -> "Next +" + next * GLOVE_RANGE_PER_LEVEL;
+                default -> "Next +" + seconds(staminaBonus(next));
+            };
+        }
+        return item.detail;
     }
 
     private static PixelFont.Icon icon(ItemType type) {
@@ -719,15 +1007,17 @@ public class ShopManager {
             case LARGE_BAG -> LARGE_BAG_ICON;
             case SHOES -> SHOES_ICON;
             case GLOVES -> GLOVES_ICON;
+            case STAMINA -> WATER_BOTTLE_ICON;
             case POTION -> POTION_ICON;
+            case SCANNER -> SCANNER_ICON;
         };
     }
 
     /** Bags grow with their size; everything else fills the tile. */
     private static int iconScale(ItemType type) {
         return switch (type) {
-            case SMALL_BAG -> 4;
-            case LARGE_BAG -> 6;
+            case SMALL_BAG -> 3;      // every card is the narrow width now: the large bag must fit
+            case MEDIUM_BAG -> 4;
             default -> 5;
         };
     }
@@ -739,7 +1029,9 @@ public class ShopManager {
             case LARGE_BAG -> new Color(0x5A6274);
             case SHOES -> new Color(0xD94848);
             case GLOVES -> new Color(0xE08A1E);
+            case STAMINA -> new Color(0x3F8FBF);
             case POTION -> new Color(0xC2185B);
+            case SCANNER -> new Color(0x1E8577);
         };
     }
 
@@ -750,7 +1042,9 @@ public class ShopManager {
             case LARGE_BAG -> new Color(0xDCDDE3);
             case SHOES -> new Color(0xF8DADA);
             case GLOVES -> new Color(0xFBE6C4);
+            case STAMINA -> new Color(0xD6EEF8);
             case POTION -> new Color(0xF6D8E4);
+            case SCANNER -> new Color(0xD3F1EC);
         };
     }
 
@@ -759,7 +1053,8 @@ public class ShopManager {
             case SMALL_BAG, MEDIUM_BAG, LARGE_BAG -> "SLOT: BAG";
             case SHOES -> "SLOT: FEET";
             case GLOVES -> "SLOT: HANDS";
-            case POTION -> "CONSUMABLE";
+            case STAMINA -> "SLOT: BELT";
+            case POTION, SCANNER -> "CONSUMABLE";
         };
     }
 

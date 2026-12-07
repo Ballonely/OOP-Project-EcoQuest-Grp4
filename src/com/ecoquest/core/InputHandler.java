@@ -5,6 +5,7 @@ import java.awt.event.KeyListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionListener;
+import java.awt.event.MouseWheelEvent;
 import java.awt.Point;
 import java.util.HashSet;
 import java.util.Set;
@@ -24,7 +25,10 @@ public class InputHandler extends MouseAdapter implements KeyListener, MouseMoti
     private int clickX;
     private int clickY;
     private boolean mouseClicked;
+    private int clickButton;      // MouseEvent.BUTTON1 / BUTTON3... of the pending click
+    private int consumedButton;   // button of the click last returned by consumeMouseClick
     private volatile boolean mousePressed;
+    private int wheelNotches;   // wheel clicks not yet consumed: + = scrolled down, - = up
 
     // Maps physical panel pixels to the fixed logical resolution (see setViewTransform).
     private volatile double viewScale = 1.0;
@@ -81,6 +85,7 @@ public class InputHandler extends MouseAdapter implements KeyListener, MouseMoti
         mouseY = toLogicalY(e.getY());
         clickX = mouseX;
         clickY = mouseY;
+        clickButton = e.getButton();
         mousePressed = true;
         mouseClicked = true;
     }
@@ -88,6 +93,11 @@ public class InputHandler extends MouseAdapter implements KeyListener, MouseMoti
     @Override
     public void mouseReleased(MouseEvent e) {
         mousePressed = false;
+    }
+
+    @Override
+    public synchronized void mouseWheelMoved(MouseWheelEvent e) {
+        wheelNotches += e.getWheelRotation();
     }
 
     public boolean isKeyDown(int keyCode) {
@@ -108,7 +118,23 @@ public class InputHandler extends MouseAdapter implements KeyListener, MouseMoti
     public synchronized Point consumeMouseClick() {
         if (!mouseClicked) return null;
         mouseClicked = false;
+        consumedButton = clickButton;
         return new Point(clickX, clickY);
+    }
+
+    /**
+     * Mouse button (MouseEvent.BUTTON1 = left, BUTTON3 = right) of the click last returned by
+     * {@link #consumeMouseClick()}.
+     */
+    public synchronized int getConsumedClickButton() {
+        return consumedButton;
+    }
+
+    /** Returns and clears the wheel clicks since the last call (positive = scrolled down). */
+    public synchronized int consumeWheel() {
+        int n = wheelNotches;
+        wheelNotches = 0;
+        return n;
     }
 
     public int getMouseX() { return mouseX; }

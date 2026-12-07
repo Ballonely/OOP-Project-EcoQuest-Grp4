@@ -1,5 +1,9 @@
 package com.ecoquest.ui;
 
+import com.ecoquest.util.Assets;
+
+import javax.imageio.ImageIO;
+
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -10,13 +14,12 @@ import java.awt.RenderingHints;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
-import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
-import javax.imageio.ImageIO;
 
 /**
  * Animated "polluted vs. restored" backdrop for the menu screens.
@@ -116,14 +119,12 @@ public final class AnimatedBackground {
     private BufferedImage loadImage(String name) {
         try (InputStream in = AnimatedBackground.class.getResourceAsStream("/assets/" + name)) {
             if (in != null) return ImageIO.read(in);
-        } catch (Exception ignored) {
+        } catch (IOException e) {
+            System.err.println("Could not read bundled /assets/" + name + ": " + e.getMessage());
         }
         for (String path : new String[]{"assets/" + name, "bin/assets/" + name}) {
-            try {
-                File f = new File(path);
-                if (f.isFile()) return ImageIO.read(f);
-            } catch (Exception ignored) {
-            }
+            BufferedImage image = Assets.optionalImage(path);
+            if (image != null) return image;
         }
         return null;
     }

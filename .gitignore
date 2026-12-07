@@ -11,3 +11,7 @@ Thumbs.db
 
 # Logs and temp files
 *.log
+
+# Test tooling (test.bat downloads JUnit into lib/)
+lib/
+build/

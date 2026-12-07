@@ -8,6 +8,7 @@ import java.awt.Color;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,7 +18,7 @@ import java.util.List;
  * placement are reverse-engineered from the reference mockup: a top HUD
  * strip (hi-score / online-world / version badges), a two-tone
  * polluted-to-restored backdrop, an outlined two-color title lockup, a
- * cream tagline ribbon, four stacked navy menu buttons, and
+ * cream tagline ribbon, five stacked navy menu buttons, and
  * a bottom status bar (cleanliness meter, control hints, BGM status).
  */
 public class MenuManager {
@@ -26,8 +27,12 @@ public class MenuManager {
     public interface MenuListener {
         void onStartGame();
         void onOpenShop();
+        void onOpenLeaderboard();
         void onOpenSettings();
         void onQuit();
+
+        /** Answer to the first-time tutorial offer shown by {@link #showTutorialPrompt()}. */
+        void onTutorialChoice(boolean playTutorial);
     }
 
     private static final class MenuItem {
@@ -54,6 +59,7 @@ public class MenuManager {
         this.hiScore = hiScore;
         items.add(new MenuItem("START GAME"));
         items.add(new MenuItem("SHOP"));
+        items.add(new MenuItem("LEADERBOARD"));
         items.add(new MenuItem("SETTINGS & AUDIO"));
         items.add(new MenuItem("QUIT TO DESKTOP"));
     }
@@ -62,8 +68,21 @@ public class MenuManager {
         hiScore = Math.max(0, score);
     }
 
+    /**
+     * Opens the first-time tutorial offer over the menu: "Play tutorial" or "Skip for now".
+     * The answer goes to {@link MenuListener#onTutorialChoice(boolean)}; Esc closes it unanswered.
+     */
+    public void showTutorialPrompt() {
+        promptOpen = true;
+        promptSelection = 0;
+    }
+
     /** Polls the shared InputHandler for keyboard/mouse menu navigation. */
     public void handleInput(InputHandler input, int panelWidth) {
+        if (promptOpen) {
+            handlePromptInput(input, panelWidth);
+            return;
+        }
         if (input.isKeyJustPressed(KeyEvent.VK_DOWN)) {
             selectedIndex = (selectedIndex + 1) % items.size();
         }
@@ -92,8 +111,9 @@ public class MenuManager {
         switch (index) {
             case 0 -> listener.onStartGame();
             case 1 -> listener.onOpenShop();
-            case 2 -> listener.onOpenSettings();
-            case 3 -> listener.onQuit();
+            case 2 -> listener.onOpenLeaderboard();
+            case 3 -> listener.onOpenSettings();
+            case 4 -> listener.onQuit();
             default -> { /* no-op */ }
         }
     }
@@ -104,6 +124,117 @@ public class MenuManager {
         drawTitle(g, panelWidth);
         drawTagline(g, panelWidth);
         drawMenuButtons(g, panelWidth);
+        if (promptOpen) drawTutorialPrompt(g, panelWidth, panelHeight);
+    }
+
+    // ------------------------------------------------------------------ tutorial offer
+
+    private static final int PROMPT_W = 640, PROMPT_H = 330, PROMPT_Y = 210;
+    private static final int PROMPT_BTN_W = 290, PROMPT_BTN_H = 56, PROMPT_BTN_GAP = 20;
+    private static final String[] PROMPT_BUTTONS = {"PLAY TUTORIAL", "SKIP FOR NOW"};
+
+    private boolean promptOpen;
+    private int promptSelection;
+
+    private Rectangle promptButton(int index, int w) {
+        int total = PROMPT_BTN_W * 2 + PROMPT_BTN_GAP;
+        int x = (w - total) / 2 + index * (PROMPT_BTN_W + PROMPT_BTN_GAP);
+        return new Rectangle(x, PROMPT_Y + 220, PROMPT_BTN_W, PROMPT_BTN_H);
+    }
+
+    private void handlePromptInput(InputHandler input, int w) {
+        if (input.isKeyJustPressed(KeyEvent.VK_ESCAPE)) {
+            promptOpen = false;
+            return;
+        }
+        if (input.isKeyJustPressed(KeyEvent.VK_LEFT) || input.isKeyJustPressed(KeyEvent.VK_RIGHT)
+                || input.isKeyJustPressed(KeyEvent.VK_UP) || input.isKeyJustPressed(KeyEvent.VK_DOWN)
+                || input.isKeyJustPressed(KeyEvent.VK_TAB)) {
+            promptSelection = 1 - promptSelection;
+        }
+        for (int i = 0; i < 2; i++) {
+            if (promptButton(i, w).contains(input.getMouseX(), input.getMouseY())) promptSelection = i;
+        }
+        if (input.isKeyJustPressed(KeyEvent.VK_ENTER) || input.isKeyJustPressed(KeyEvent.VK_SPACE)) {
+            answerPrompt(promptSelection == 0);
+            return;
+        }
+        Point click = input.consumeMouseClick();
+        if (click == null) return;
+        for (int i = 0; i < 2; i++) {
+            if (promptButton(i, w).contains(click)) {
+                answerPrompt(i == 0);
+                return;
+            }
+        }
+    }
+
+    private void answerPrompt(boolean play) {
+        promptOpen = false;
+        listener.onTutorialChoice(play);
+    }
+
+    private void drawTutorialPrompt(Graphics2D g, int w, int h) {
+        g.setColor(new Color(6, 12, 18, 170));                     // dim the menu behind
+        g.fillRect(0, 0, w, h);
+        int px = (w - PROMPT_W) / 2, py = PROMPT_Y;
+        g.setColor(HUD_SHADOW);
+        g.fillRoundRect(px + 5, py + 5, PROMPT_W, PROMPT_H, 10, 10);
+        g.setColor(new Color(22, 31, 46));
+        g.fillRoundRect(px, py, PROMPT_W, PROMPT_H, 10, 10);
+        g.setStroke(new BasicStroke(3));
+        g.setColor(Constants.COLOR_TEAL);
+        g.drawRoundRect(px, py, PROMPT_W, PROMPT_H, 10, 10);
+        g.setStroke(new BasicStroke(1));
+
+        // title: "NEW CLEANER?"
+        int scale = 5, gap = 4 * scale;
+        String a = "NEW", b = "CLEANER?";
+        int aw = PixelFont.width(a, scale, true), bw = PixelFont.width(b, scale, true);
+        int tx = (w - aw - gap - bw) / 2, ty = py + 30;
+        PixelFont.draw(g, a, tx, ty, scale, TITLE_ECO);
+        PixelFont.draw(g, b, tx + aw + gap, ty, scale, TITLE_QUEST);
+
+        String[] body = {"TAKE A QUICK TRAINING PATROL TO LEARN THE", "CONTROLS, THE 4 BINS AND HOW LEVELS WORK."};
+        int y = py + 100;
+        for (String line : body) {
+            PixelFont.draw(g, line, (w - PixelFont.width(line, SMALL_SCALE)) / 2, y, SMALL_SCALE, HUD_LIGHT);
+            y += TEXT_H + 10;
+        }
+
+        // reward ribbon with two potions
+        String reward = "FINISH IT TO EARN 2 HEALING POTIONS";
+        int iconW = PixelFont.POTION.w() * 3, rw = PixelFont.width(reward, SMALL_SCALE) + 2 * iconW + 6 + 16 + 32;
+        int rx = (w - rw) / 2, ry = py + 158, rh = 40;
+        g.setColor(Constants.COLOR_CREAM);
+        g.fillRoundRect(rx, ry, rw, rh, 4, 4);
+        g.setColor(new Color(214, 204, 160));
+        g.fillRect(rx + 2, ry + rh - 5, rw - 4, 3);
+        g.setColor(Constants.COLOR_TEAL_DARK);
+        g.drawRoundRect(rx, ry, rw, rh, 4, 4);
+        int iy = ry + (rh - PixelFont.POTION.h() * 3) / 2 - 1;
+        PixelFont.drawIcon(g, PixelFont.POTION, rx + 16, iy, 3);
+        PixelFont.drawIcon(g, PixelFont.POTION, rx + 16 + iconW + 6, iy, 3);
+        PixelFont.draw(g, reward, rx + 16 + 2 * iconW + 6 + 16, ry + (rh - TEXT_H) / 2 - 1, SMALL_SCALE, TAGLINE);
+
+        for (int i = 0; i < 2; i++) {
+            Rectangle r = promptButton(i, w);
+            boolean sel = i == promptSelection;
+            g.setColor(sel ? Constants.COLOR_TEAL_DARK : Constants.COLOR_PANEL_NAVY);
+            g.fillRoundRect(r.x, r.y, r.width, r.height, 6, 6);
+            g.setColor(sel ? Constants.COLOR_TEAL : Constants.COLOR_PANEL_BORDER);
+            g.setStroke(new BasicStroke(2));
+            g.drawRoundRect(r.x, r.y, r.width, r.height, 6, 6);
+            g.setStroke(new BasicStroke(1));
+            String label = PROMPT_BUTTONS[i];
+            int lw = PixelFont.width(label, LABEL_SCALE);
+            if (sel) PixelFont.drawIcon(g, PixelFont.SPROUT, r.x + 10, r.y + (r.height - 7 * 2) / 2, 2);
+            PixelFont.draw(g, label, r.x + 16 + (r.width - 16 - lw) / 2,
+                    r.y + (r.height - PixelFont.GLYPH_H * LABEL_SCALE) / 2 - 1, LABEL_SCALE, sel ? LABEL_SELECTED : LABEL);
+        }
+
+        String hint = "YOU CAN ALSO PLAY IT LATER FROM THE LEVEL MAP  \u2022  ESC: BACK";
+        PixelFont.draw(g, hint, (w - PixelFont.width(hint, SMALL_SCALE)) / 2, py + PROMPT_H + 14, SMALL_SCALE, HUD_LIGHT);
     }
 
     private void drawBackdrop(Graphics2D g, int w, int h) {
@@ -119,7 +250,7 @@ public class MenuManager {
     }
 
     private void drawTopHud(Graphics2D g, int w) {
-        String label = "HI-SCORE";
+        String label = "HIGH SCORE";
         String score = String.format("%03d,%03d", hiScore / 1000, hiScore % 1000);
         int labelW = PixelFont.width(label, SMALL_SCALE, true);
         int scoreW = PixelFont.width(score, SMALL_SCALE, true);
@@ -127,20 +258,6 @@ public class MenuManager {
         drawPanel(g, 40, 20, 16 + labelW + 16 + scoreW + 16, 40);
         PixelFont.draw(g, label, 56, textY, SMALL_SCALE, HUD_GOLD);
         PixelFont.draw(g, score, 56 + labelW + 16, textY, SMALL_SCALE, HUD_WHITE);
-
-        // Right-aligned info panels, sized to their pixel text.
-        String version = Constants.VERSION;
-        int versionW = PixelFont.width(version, SMALL_SCALE) + 30;
-        int versionX = w - 40 - versionW;
-        textY = 20 + (32 - TEXT_H) / 2;
-        drawPanel(g, versionX, 20, versionW, 32);
-        PixelFont.draw(g, version, versionX + 15, textY, SMALL_SCALE, HUD_LIGHT);
-
-        String onlineText = "ONLINE WORLD \u2022 SERVER: ECO-01";
-        int onlineW = PixelFont.width(onlineText, SMALL_SCALE) + 30;
-        int onlineX = versionX - 8 - onlineW;
-        drawPanel(g, onlineX, 20, onlineW, 32);
-        PixelFont.draw(g, onlineText, onlineX + 15, textY, SMALL_SCALE, HUD_TEAL);
     }
 
     // ------------------------------------------------------------------ themed pixel type
@@ -169,7 +286,6 @@ public class MenuManager {
     private static final Color HUD_SHADOW = new Color(10, 16, 26);
     private static final PixelFont.Style HUD_GOLD = hudStyle(Constants.COLOR_GOLD, true);
     private static final PixelFont.Style HUD_WHITE = hudStyle(Color.WHITE, true);
-    private static final PixelFont.Style HUD_TEAL = hudStyle(Constants.COLOR_TEAL, false);
     private static final PixelFont.Style HUD_LIGHT = hudStyle(Constants.COLOR_TEXT_LIGHT, false);
 
     private static PixelFont.Style hudStyle(Color c, boolean bold) {
@@ -267,4 +383,7 @@ public class MenuManager {
     }
 
     public int getSelectedIndex() { return selectedIndex; }
+
+    /** The animated backdrop, shared with the Settings screen (it is costly to build). */
+    public EcoLoopBackground getBackground() { return background; }
 }

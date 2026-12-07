@@ -1,0 +1,5 @@
+# The server image only needs its own code plus the shared account rules and JSON helper.
+*
+!server/src/
+!src/com/ecoquest/data/
+!src/com/ecoquest/net/

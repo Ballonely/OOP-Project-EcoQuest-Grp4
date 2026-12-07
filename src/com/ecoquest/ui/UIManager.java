@@ -1,7 +1,6 @@
 package com.ecoquest.ui;
 
 import com.ecoquest.data.LevelProgress;
-import com.ecoquest.entities.Player;
 import com.ecoquest.util.Constants;
 
 import java.awt.BasicStroke;
@@ -12,57 +11,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Draws every in-game HUD element (score, health, cleanliness) plus the
- * Pause and Game Over overlays. Knows nothing about game rules or update
- * logic; it only reads state off the entities it is given.
+ * Draws the Pause overlay and the results screens (win, lose, tutorial complete). Knows nothing
+ * about game rules or update logic; it only draws the values it is given. The in-level HUD is
+ * drawn by {@link com.ecoquest.world.GamePanel}.
  */
 public class UIManager {
-
-    public void renderHud(Graphics2D g, Player player, int panelWidth, String levelName) {
-        // Score panel (top-left)
-        drawPanel(g, 20, 16, 200, 36);
-        g.setFont(Constants.FONT_HUD);
-        g.setColor(Constants.COLOR_GOLD);
-        g.drawString("SCORE", 34, 40);
-        g.setColor(Color.WHITE);
-        g.drawString(String.valueOf(player.getScore()), 120, 40);
-
-        g.setFont(Constants.FONT_SMALL);
-        g.setColor(Constants.COLOR_TEXT_LIGHT);
-        String levelLabel = "AREA: " + levelName;
-        int levelLabelWidth = g.getFontMetrics().stringWidth(levelLabel);
-        g.drawString(levelLabel, (panelWidth - levelLabelWidth) / 2, 40);
-
-        // Health bar (top-right)
-        int barW = 220;
-        int barH = 22;
-        int barX = panelWidth - barW - 20;
-        int barY = 16;
-        drawPanel(g, barX - 10, barY - 6, barW + 20, barH + 12);
-        g.setColor(new Color(10, 15, 20));
-        g.fillRect(barX, barY, barW, barH);
-        double pct = player.getHealth() / (double) player.getMaxHealth();
-        g.setColor(Constants.COLOR_HEALTH_RED);
-        g.fillRect(barX, barY, (int) (barW * pct), barH);
-        g.setColor(Constants.COLOR_PANEL_BORDER);
-        g.drawRect(barX, barY, barW, barH);
-        g.setColor(Color.WHITE);
-        g.setFont(Constants.FONT_SMALL);
-        g.drawString("HP " + player.getHealth() + "/" + player.getMaxHealth(), barX + 6, barY + 16);
-
-        // Cleanliness meter (bottom-left, mirrors the menu screen's bar)
-        int by = 720;
-        g.setColor(Constants.COLOR_TEXT_DIM);
-        g.drawString("CLEANLINESS LEVEL:", 40, by);
-        int cbW = 200;
-        int cbH = 14;
-        g.setColor(new Color(10, 15, 20));
-        g.fillRect(230, by - 12, cbW, cbH);
-        g.setColor(Constants.COLOR_TEAL);
-        g.fillRect(230, by - 12, (int) (cbW * (player.getCleanlinessLevel() / 100.0)), cbH);
-        g.setColor(Constants.COLOR_PANEL_BORDER);
-        g.drawRect(230, by - 12, cbW, cbH);
-    }
 
     public void renderPauseOverlay(Graphics2D g, int w, int h) {
         g.setColor(new Color(0, 0, 0, 160));
@@ -118,6 +71,13 @@ public class UIManager {
     public void renderOutcome(Graphics2D g, int w, int h, boolean won,
             String levelName, int finalScore, int coinsEarned, int levelBonus,
             int cleanliness, String message, int selectedAction) {
+        renderOutcome(g, w, h, won, levelName, finalScore, coinsEarned, levelBonus, cleanliness, message, selectedAction, false);
+    }
+
+    /** @param timelineNext the run earned stars: its 2050 "timeline shifted" scene plays when this screen closes */
+    public void renderOutcome(Graphics2D g, int w, int h, boolean won,
+            String levelName, int finalScore, int coinsEarned, int levelBonus,
+            int cleanliness, String message, int selectedAction, boolean timelineNext) {
         double scale = Math.min(w / (double) DESIGN_W, h / (double) DESIGN_H);
         Graphics2D o = (Graphics2D) g.create();
         o.setColor(new Color(0, 0, 0, 190));
@@ -166,6 +126,56 @@ public class UIManager {
 
         String hint = "< > SELECT   ENTER CONFIRM   R RETRY   ESC MENU";
         centerPixel(o, hint, PANEL_Y + PANEL_H + 16, TXT_DIM);
+        if (timelineNext && (System.currentTimeMillis() / 600) % 2 == 0)
+            centerPixel(o, "NEXT: SEE HOW THE 2050 TIMELINE CHANGES", PANEL_Y + PANEL_H + 16 + TEXT_H + 12, TXT_GOLD);
+        o.dispose();
+    }
+
+    /**
+     * End screen of the tutorial: the potion reward and a controls cheat sheet.
+     *
+     * @param potionsGiven   potions added to the pouch this time (0-2; fewer when the pouch is full)
+     * @param alreadyClaimed true when the tutorial was completed before, so there is no reward
+     * @param selectedAction 0 = Play Level 1, 1 = Menu
+     */
+    public void renderTutorialComplete(Graphics2D g, int w, int h, int potionsGiven, boolean alreadyClaimed,
+            int selectedAction) {
+        double scale = Math.min(w / (double) DESIGN_W, h / (double) DESIGN_H);
+        Graphics2D o = (Graphics2D) g.create();
+        o.setColor(new Color(0, 0, 0, 190));
+        o.fillRect(0, 0, w, h);
+        o.translate((w - DESIGN_W * scale) / 2, (h - DESIGN_H * scale) / 2);
+        o.scale(scale, scale);
+        drawResultPanel(o, Constants.COLOR_TEAL);
+
+        String title = "WELL DONE!";
+        PixelFont.draw(o, title, (DESIGN_W - PixelFont.width(title, 6, true)) / 2, PANEL_Y + 40, 6, TITLE_WIN);
+        centerPixel(o, "TRAINING COMPLETE", PANEL_Y + 112, TXT_TEAL);
+
+        // reward: potion bottles and what was added
+        int icons = alreadyClaimed ? 0 : Math.max(0, potionsGiven);
+        int y = PANEL_Y + 140;
+        if (icons > 0) {
+            int sc = 5, iw = PixelFont.POTION.w() * sc, gap = 16;
+            int x = (DESIGN_W - (icons * iw + (icons - 1) * gap)) / 2;
+            for (int i = 0; i < icons; i++) PixelFont.drawIcon(o, PixelFont.POTION, x + i * (iw + gap), y, sc);
+            y += PixelFont.POTION.h() * sc + 14;
+        }
+        String reward = alreadyClaimed ? "REWARD ALREADY CLAIMED - GOOD PRACTICE!"
+                : potionsGiven >= 2 ? "REWARD: 2 HEALING POTIONS ADDED TO YOUR POUCH"
+                : potionsGiven == 1 ? "REWARD: 1 HEALING POTION (YOUR POUCH IS FULL)"
+                : "POUCH FULL - NO ROOM FOR THE REWARD";
+        centerPixel(o, reward, y, alreadyClaimed || potionsGiven == 0 ? TXT_DIM : TXT_GOLD);
+        y += TEXT_H + 22;
+
+        drawStatRow(o, "WALK / RUN", "WASD OR ARROWS / SHIFT", y, TXT_WHITE);
+        drawStatRow(o, "PICK UP / THROW IN BIN", "E OR SPACE", y += 28, TXT_WHITE);
+        drawStatRow(o, "SWITCH BAG ITEM", "Q OR TAB", y += 28, TXT_WHITE);
+        drawStatRow(o, "HEALING POTION / SCANNER", "H / F", y += 28, TXT_WHITE);
+        drawStatRow(o, "MENU", "ESC", y += 28, TXT_WHITE);
+
+        drawResultButtons(o, new String[] {"PLAY LEVEL 1", "MENU"}, selectedAction, PANEL_Y + PANEL_H - 66);
+        centerPixel(o, "< > SELECT   ENTER CONFIRM   R REPLAY   ESC MENU", PANEL_Y + PANEL_H + 16, TXT_DIM);
         o.dispose();
     }
 

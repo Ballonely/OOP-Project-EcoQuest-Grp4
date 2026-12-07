@@ -1,7 +1,5 @@
 package com.ecoquest.data;
 
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -14,23 +12,22 @@ import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /** Local account store for EcoQuest. Passwords are stored only as salted hashes. */
-public final class UserDatabase {
-    private static final int HASH_ITERATIONS = 120_000;
-    private static final int HASH_BITS = 256;
-    private static final int SALT_BYTES = 16;
-    private static final Pattern USERNAME_PATTERN = Pattern.compile("[A-Za-z0-9_]{3,24}");
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("[^\\s@]{1,64}@[^\\s@]+\\.[^\\s@]{2,}");
+public final class UserDatabase implements AccountStore {
+    private static final int HASH_BITS = AccountRules.HASH_BITS;
+    private static final int SALT_BYTES = AccountRules.SALT_BYTES;
     /** Coins granted to every newly registered cleaner. */
-    public static final int STARTER_BONUS = 50;
-    public static final int CLEANLINESS_BASE = 0;
-    public static final int POINTS_PER_CLEANLINESS_PERCENT = 200;
+    public static final int STARTER_BONUS = AccountRules.STARTER_BONUS;
+    public static final int CLEANLINESS_BASE = AccountRules.CLEANLINESS_BASE;
+    public static final int POINTS_PER_CLEANLINESS_PERCENT = AccountRules.POINTS_PER_CLEANLINESS_PERCENT;
 
     /**
      * Built-in developer login, available on every machine without registering. Only a salted
@@ -38,11 +35,13 @@ public final class UserDatabase {
      * and it turns on the in-game developer tools (F1 shows the key guide).
      * Remove or change it before a public release.
      */
-    public static final String DEV_USERNAME = "developer";
+    public static final String DEV_USERNAME = AccountRules.DEV_USERNAME;
     private static final byte[] DEV_SALT = Base64.getDecoder().decode("X+kKo9tZPZ+3INdDhNtx8w==");
     private static final byte[] DEV_HASH = Base64.getDecoder().decode("LbB4jISXTcXuGmTO1MNtoVDODRpq6oKNoyL3M096DhQ=");
     /** Coins the developer account starts with, enough to test every shop item. */
     public static final int DEV_MONEY = 99_999;
+
+    private static final String FILE_NAME = "account database";
 
     private final Path databaseFile;
     private final SecureRandom random = new SecureRandom();
@@ -56,10 +55,10 @@ public final class UserDatabase {
     }
 
     public synchronized Account register(String username, String email, char[] password,
-            CleanerRole role) throws IOException, GeneralSecurityException {
+            CleanerRole role) throws AccountValidationException, IOException, GeneralSecurityException {
         validateUsername(username);
         if (DEV_USERNAME.equalsIgnoreCase(username)) {
-            throw new IllegalArgumentException("That username is reserved.");
+            throw new AccountValidationException("That username is reserved.");
         }
         String cleanEmail = email == null ? "" : email.trim();
         validateEmail(cleanEmail);
@@ -69,10 +68,10 @@ public final class UserDatabase {
         Map<String, Account> accounts = readAccounts();
         String key = username.toLowerCase(Locale.ROOT);
         if (accounts.containsKey(key)) {
-            throw new IllegalArgumentException("That username is already registered.");
+            throw new AccountValidationException("That username is already registered.");
         }
         if (findByEmail(accounts, cleanEmail) != null) {
-            throw new IllegalArgumentException("That email is already registered.");
+            throw new AccountValidationException("That email is already registered.");
         }
 
         byte[] salt = new byte[SALT_BYTES];
@@ -87,26 +86,22 @@ public final class UserDatabase {
 
     /** Logs in with either a cleaner ID (username) or the email registered to it. */
     public synchronized Account login(String usernameOrEmail, char[] password)
-            throws IOException, GeneralSecurityException {
+            throws AccountException, IOException, GeneralSecurityException {
         String identifier = usernameOrEmail == null ? "" : usernameOrEmail.trim();
         boolean byEmail = identifier.indexOf('@') >= 0;
         if (!byEmail) validateUsername(identifier);
         if (password == null || password.length == 0) {
-            throw new IllegalArgumentException("Enter your password.");
+            throw new AccountValidationException("Enter your password.");
         }
-        if (DEV_USERNAME.equalsIgnoreCase(identifier)) {
-            if (!MessageDigest.isEqual(DEV_HASH, hashPassword(password, DEV_SALT))) {
-                throw new IllegalArgumentException("Invalid username or password.");
-            }
-            return Account.developer();
-        }
+        Account developer = developerLogin(identifier, password);
+        if (developer != null) return developer;
 
         Map<String, Account> accounts = readAccounts();
         Account account = byEmail ? findByEmail(accounts, identifier)
                 : accounts.get(identifier.toLowerCase(Locale.ROOT));
         if (account == null || !MessageDigest.isEqual(
                 account.passwordHash, hashPassword(password, account.salt))) {
-            throw new IllegalArgumentException("Invalid username or password.");
+            throw new AuthenticationException("Invalid username or password.");
         }
         return account;
     }
@@ -116,7 +111,7 @@ public final class UserDatabase {
      * Accounts created before emails were collected cannot be recovered this way.
      */
     public synchronized Account resetPassword(String username, String email, char[] newPassword)
-            throws IOException, GeneralSecurityException {
+            throws AccountException, IOException, GeneralSecurityException {
         validateUsername(username == null ? "" : username.trim());
         String cleanEmail = email == null ? "" : email.trim();
         validateEmail(cleanEmail);
@@ -127,7 +122,7 @@ public final class UserDatabase {
         Account existing = accounts.get(key);
         if (existing == null || existing.email.isEmpty()
                 || !existing.email.equalsIgnoreCase(cleanEmail)) {
-            throw new IllegalArgumentException("No cleaner matches that ID and email.");
+            throw new AuthenticationException("No cleaner matches that ID and email.");
         }
         byte[] salt = new byte[SALT_BYTES];
         random.nextBytes(salt);
@@ -136,6 +131,35 @@ public final class UserDatabase {
         accounts.put(key, updated);
         writeAccounts(accounts);
         return updated;
+    }
+
+    /**
+     * The built-in developer account when {@code identifier} names it and the password matches,
+     * or null for any other identifier. Checked on this PC only, so it works in online mode too
+     * and is never sent to the server.
+     */
+    static Account developerLogin(String identifier, char[] password)
+            throws AuthenticationException, GeneralSecurityException {
+        if (!DEV_USERNAME.equalsIgnoreCase(identifier)) return null;
+        if (!MessageDigest.isEqual(DEV_HASH, AccountRules.hashPassword(password, DEV_SALT))) {
+            throw new AuthenticationException("Invalid username or password.");
+        }
+        return Account.developer();
+    }
+
+    @Override
+    public LevelProgress loadProgress(Account account) {
+        return LevelProgress.load(account);
+    }
+
+    @Override
+    public ShopInventory loadInventory(Account account) {
+        return ShopInventory.load(account);
+    }
+
+    @Override
+    public boolean isOnline() {
+        return false;
     }
 
     /**
@@ -148,6 +172,27 @@ public final class UserDatabase {
         return (int) Math.min(100, CLEANLINESS_BASE + total / POINTS_PER_CLEANLINESS_PERCENT);
     }
 
+    /**
+     * Every registered cleaner for the leaderboard, best first: highest total score, then the
+     * most level stars, then alphabetical. Guests and the developer account are never listed.
+     */
+    public synchronized List<LeaderboardEntry> getLeaderboard() throws IOException {
+        Map<String, int[]> stars = LevelProgress.loadAllStars();
+        List<LeaderboardEntry> entries = new ArrayList<>();
+        for (Map.Entry<String, Account> e : readAccounts().entrySet()) {
+            Account a = e.getValue();
+            int[] s = stars.getOrDefault(e.getKey(), new int[2]);
+            entries.add(new LeaderboardEntry(a.username, a.role, a.score, s[0], s[1]));
+        }
+        entries.sort(Comparator.comparingInt(LeaderboardEntry::score).reversed()
+                .thenComparing(Comparator.comparingInt(LeaderboardEntry::stars).reversed())
+                .thenComparing(entry -> entry.username().toLowerCase(Locale.ROOT)));
+        return entries;
+    }
+
+    /** One leaderboard row: a cleaner's total score, level stars earned and levels cleared. */
+    public record LeaderboardEntry(String username, CleanerRole role, int score, int stars, int cleared) { }
+
     private static Account findByEmail(Map<String, Account> accounts, String email) {
         for (Account account : accounts.values()) {
             if (!account.email.isEmpty() && account.email.equalsIgnoreCase(email)) return account;
@@ -156,7 +201,7 @@ public final class UserDatabase {
     }
 
     public synchronized Account updateProgress(String username, int scoreEarned, int money)
-            throws IOException {
+            throws AccountNotFoundException, IOException {
         if (scoreEarned < 0 || money < 0) {
             throw new IllegalArgumentException("Score and money must not be negative.");
         }
@@ -172,7 +217,8 @@ public final class UserDatabase {
         return updated;
     }
 
-    public synchronized Account updateBalance(String username, int money) throws IOException {
+    public synchronized Account updateBalance(String username, int money)
+            throws AccountNotFoundException, IOException {
         if (money < 0) {
             throw new IllegalArgumentException("Money must not be negative.");
         }
@@ -185,41 +231,33 @@ public final class UserDatabase {
         return updated;
     }
 
-    private Account requireAccount(Map<String, Account> accounts, String key) {
+    private Account requireAccount(Map<String, Account> accounts, String key)
+            throws AccountNotFoundException {
         Account account = accounts.get(key);
         if (account == null) {
-            throw new IllegalArgumentException("Account no longer exists.");
+            throw new AccountNotFoundException(key);
         }
         return account;
     }
 
-    private void validateUsername(String username) {
-        if (username == null || !USERNAME_PATTERN.matcher(username).matches()) {
-            throw new IllegalArgumentException(
-                    "Username must be 3-24 characters using letters, numbers, or underscores.");
-        }
+    private static boolean isValidUsername(String username) {
+        return AccountRules.isValidUsername(username);
     }
 
-    private void validateEmail(String email) {
-        if (email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches()) {
-            throw new IllegalArgumentException("Enter a valid email address.");
-        }
+    private void validateUsername(String username) throws AccountValidationException {
+        AccountRules.validateUsername(username);
     }
 
-    private void validateNewPassword(char[] password) {
-        if (password == null || password.length < 8 || password.length > 128) {
-            throw new IllegalArgumentException("Password must be between 8 and 128 characters.");
-        }
+    private void validateEmail(String email) throws AccountValidationException {
+        AccountRules.validateEmail(email);
+    }
+
+    private void validateNewPassword(char[] password) throws AccountValidationException {
+        AccountRules.validateNewPassword(password);
     }
 
     private byte[] hashPassword(char[] password, byte[] salt) throws GeneralSecurityException {
-        PBEKeySpec spec = new PBEKeySpec(password, salt, HASH_ITERATIONS, HASH_BITS);
-        try {
-            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                    .generateSecret(spec).getEncoded();
-        } finally {
-            spec.clearPassword();
-        }
+        return AccountRules.hashPassword(password, salt);
     }
 
     private Map<String, Account> readAccounts() throws IOException {
@@ -234,18 +272,18 @@ public final class UserDatabase {
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
                 String[] fields = line.split("\t", -1);
+                // 5 fields = accounts saved before emails/roles existed; 7 = current format.
+                if (fields.length != 5 && fields.length != 7) throw new CorruptDataException(FILE_NAME, lineNumber);
                 try {
-                    // 5 fields = accounts saved before emails/roles existed; 7 = current format.
-                    if (fields.length != 5 && fields.length != 7) throw new IllegalArgumentException();
                     String username = new String(Base64.getDecoder().decode(fields[0]), StandardCharsets.UTF_8);
-                    validateUsername(username);
+                    if (!isValidUsername(username)) throw new CorruptDataException(FILE_NAME, lineNumber);
                     byte[] salt = Base64.getDecoder().decode(fields[1]);
                     byte[] passwordHash = Base64.getDecoder().decode(fields[2]);
                     int score = Integer.parseInt(fields[3]);
                     int money = Integer.parseInt(fields[4]);
                     if (salt.length != SALT_BYTES || passwordHash.length != HASH_BITS / 8
                             || score < 0 || money < 0) {
-                        throw new IllegalArgumentException();
+                        throw new CorruptDataException(FILE_NAME, lineNumber);
                     }
                     String email = fields.length == 7
                             ? new String(Base64.getDecoder().decode(fields[5]), StandardCharsets.UTF_8) : "";
@@ -253,10 +291,10 @@ public final class UserDatabase {
                     String key = username.toLowerCase(Locale.ROOT);
                     if (accounts.putIfAbsent(key, new Account(username, salt, passwordHash,
                             score, money, email, role, false)) != null) {
-                        throw new IllegalArgumentException();
+                        throw new CorruptDataException(FILE_NAME, lineNumber);   // duplicate cleaner ID
                     }
-                } catch (IllegalArgumentException e) {
-                    throw new IOException("Invalid account database entry at line " + lineNumber + ".", e);
+                } catch (IllegalArgumentException e) {   // bad Base64, number or role name
+                    throw new CorruptDataException(FILE_NAME, lineNumber, e);
                 }
             }
         }
@@ -338,6 +376,11 @@ public final class UserDatabase {
         public static Account developer() {
             return new Account(DEV_USERNAME, new byte[0], new byte[0], 0, DEV_MONEY, "",
                     CleanerRole.LITTER_PICKER, true, true);
+        }
+
+        /** An account loaded from the EcoQuest server; its passcode hash stays on the server. */
+        static Account online(String username, int score, int money, String email, CleanerRole role) {
+            return new Account(username, new byte[0], new byte[0], score, money, email, role, false);
         }
 
         private Account withProgress(int score, int money) {

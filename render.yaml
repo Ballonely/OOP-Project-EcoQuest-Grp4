@@ -1,0 +1,14 @@
+# Render Blueprint for the EcoQuest online server (free plan).
+# In Render: New > Blueprint, pick this repository, then paste the Neon connection string
+# into DATABASE_URL when asked. See docs/DEPLOY.md.
+services:
+  - type: web
+    name: ecoquest-server
+    runtime: docker
+    plan: free
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
