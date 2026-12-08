@@ -5,10 +5,10 @@ import com.ecoquest.data.UserDatabase.LeaderboardEntry;
 import com.ecoquest.net.Json;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
@@ -42,7 +42,6 @@ public final class OnlineAccountStore implements AccountStore {
             "Could not reach the EcoQuest server. Check your internet connection, or play as a guest.";
 
     private final String baseUrl;
-    private final HttpClient http;
     private final ExecutorService saver = Executors.newSingleThreadExecutor(r -> daemon(r, "EcoQuest-Saver"));
     private final ScheduledExecutorService heartbeat =
             Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "EcoQuest-Heartbeat"));
@@ -64,7 +63,6 @@ public final class OnlineAccountStore implements AccountStore {
                     + "http:// is allowed only for localhost): " + url);
         }
         this.baseUrl = url;
-        this.http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
         heartbeat.scheduleAtFixedRate(this::wakeUp, 0, HEARTBEAT_MINUTES, TimeUnit.MINUTES);
         Runtime.getRuntime().addShutdownHook(new Thread(this::flushSaves, "EcoQuest-SaveFlush"));
     }
@@ -77,10 +75,15 @@ public final class OnlineAccountStore implements AccountStore {
 
     /** Pings the server without waiting, so a sleeping free instance starts waking up. */
     public void wakeUp() {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/health"))
-                .timeout(REQUEST_TIMEOUT).GET().build();
-        http.sendAsync(request, HttpResponse.BodyHandlers.discarding())
-                .exceptionally(e -> null);
+        HttpURLConnection connection = null;
+        try {
+            connection = open("GET", "/health");
+            connection.getResponseCode();
+        } catch (IOException ignored) {
+            // Login and save calls report connection problems to the player.
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
     }
 
     /** Waits until every save queued so far has been sent (or given up). For tests. */
@@ -337,40 +340,43 @@ public final class OnlineAccountStore implements AccountStore {
 
     private Map<String, Object> call(String method, String path, Map<String, Object> body, boolean auth)
             throws AccountException, IOException {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + path))
-                .timeout(REQUEST_TIMEOUT)
-                .header("Accept", "application/json");
-        if (body == null) {
-            request.method(method, HttpRequest.BodyPublishers.noBody());
-        } else {
-            request.header("Content-Type", "application/json; charset=utf-8")
-                    .method(method, HttpRequest.BodyPublishers.ofString(Json.write(body), StandardCharsets.UTF_8));
-        }
-        if (auth) {
-            String session = token;
-            if (session == null) throw new IOException("You are not logged in to the EcoQuest server.");
-            request.header("Authorization", "Bearer " + session);
-        }
-
-        HttpResponse<String> response;
+        HttpURLConnection connection = null;
+        int status;
+        String responseBody;
         try {
-            response = http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException(UNREACHABLE, e);
+            connection = open(method, path);
+            if (auth) {
+                String session = token;
+                if (session == null) throw new IOException("You are not logged in to the EcoQuest server.");
+                connection.setRequestProperty("Authorization", "Bearer " + session);
+            }
+            if (body != null) {
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setDoOutput(true);
+                byte[] payload = Json.write(body).getBytes(StandardCharsets.UTF_8);
+                try (var output = connection.getOutputStream()) {
+                    output.write(payload);
+                }
+            }
+            status = connection.getResponseCode();
+            InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            try (stream) {
+                responseBody = stream == null ? "" : new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
         } catch (IOException e) {
             throw new IOException(UNREACHABLE, e);
+        } finally {
+            if (connection != null) connection.disconnect();
         }
 
         Map<String, Object> json;
         try {
-            json = Json.parseObject(response.body());
+            json = Json.parseObject(responseBody);
         } catch (IllegalArgumentException e) {
             // e.g. a hosting error page while the server is starting or redeploying
             throw new IOException("The EcoQuest server is not available right now (HTTP "
-                    + response.statusCode() + "). Try again in a minute.");
+                    + status + "). Try again in a minute.");
         }
-        int status = response.statusCode();
         if (status >= 200 && status < 300) return json;
 
         String message = Json.string(json, "error", "The EcoQuest server could not complete that (HTTP " + status + ").");
@@ -385,5 +391,14 @@ public final class OnlineAccountStore implements AccountStore {
             default:
                 throw new IOException(message);
         }
+    }
+
+    private HttpURLConnection open(String method, String path) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(baseUrl + path).openConnection();
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout((int) CONNECT_TIMEOUT.toMillis());
+        connection.setReadTimeout((int) REQUEST_TIMEOUT.toMillis());
+        connection.setRequestProperty("Accept", "application/json");
+        return connection;
     }
 }

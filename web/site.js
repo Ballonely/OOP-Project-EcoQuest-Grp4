@@ -3,6 +3,15 @@ const status = document.getElementById('status');
 const intro = document.getElementById('intro');
 const gameSection = document.getElementById('game-section');
 const gameDisplay = document.getElementById('game');
+const gameState = document.getElementById('game-state');
+const gameStatus = document.getElementById('game-status');
+
+const windowObserver = new MutationObserver(() => {
+  if (!gameDisplay.querySelector('canvas')) return;
+  windowObserver.disconnect();
+  gameState.textContent = 'ECOQUEST IS RUNNING';
+  gameStatus.hidden = true;
+});
 
 playButton.addEventListener('click', async () => {
   playButton.disabled = true;
@@ -14,9 +23,16 @@ playButton.addEventListener('click', async () => {
     intro.hidden = true;
     gameSection.hidden = false;
     document.body.classList.add('playing');
+    windowObserver.observe(gameDisplay, {childList: true, subtree: true});
+    setTimeout(() => {
+      if (gameDisplay.querySelector('canvas')) return;
+      gameState.textContent = 'STILL STARTING';
+      gameStatus.textContent = 'The game window has not opened. Refresh this page and try again; if it stays dark, the browser console may show the startup error.';
+    }, 90000);
     await cheerpjRunMain('com.ecoquest.Main', '/app/ecoquest.jar',
       '--web-server', `${location.origin}/ecoquest-api`);
   } catch (error) {
+    windowObserver.disconnect();
     document.body.classList.remove('playing');
     gameSection.hidden = true;
     intro.hidden = false;
