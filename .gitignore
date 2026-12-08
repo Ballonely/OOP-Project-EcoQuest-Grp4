@@ -15,3 +15,7 @@ Thumbs.db
 # Test tooling (test.bat downloads JUnit into lib/)
 lib/
 build/
+web/ecoquest.jar
+web/assets/
+web/data/
+.web-build/
