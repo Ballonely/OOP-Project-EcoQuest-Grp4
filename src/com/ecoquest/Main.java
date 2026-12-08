@@ -27,6 +27,17 @@ public class Main {
     private static boolean fullScreen;
 
     public static void main(String[] args) {
+        // The browser launcher passes a same-origin API address so browser networking can
+        // reach the existing EcoQuest account service without cross-origin requests.
+        for (int i = 0; i + 1 < args.length; i++) {
+            if ("--web-server".equals(args[i])) {
+                String webServer = args[i + 1];
+                if (webServer.startsWith("https://") || webServer.startsWith("http://localhost")) {
+                    System.setProperty("ecoquest.server", webServer);
+                }
+                break;
+            }
+        }
         // Developer shortcut: "--boss [level]" (or boss.bat [level]) skips login and menus and starts
         // that level's boss fight right away, as the built-in developer account (nothing is saved).
         // Level: 1-5 or street, park, market, beach, city; Level 1 when left out.

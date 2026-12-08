@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#122a25">
+  <title>EcoQuest — Play in your browser</title>
+  <link rel="stylesheet" href="/site.css">
+  <script src="https://cjrtnc.leaningtech.com/5.0/loader.js" defer></script>
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="EcoQuest home"><span class="brand-mark">E</span><span>ECO<span class="brand-accent">QUEST</span></span></a>
+      <span class="edition">BROWSER EDITION <span class="edition-dot"></span> JAVA 17</span>
+    </header>
+
+    <section class="intro" id="intro" aria-labelledby="title">
+      <div class="intro-art" role="img" aria-label="Pixel art landscape changing from a polluted city to a clean green park"></div>
+      <div class="intro-content">
+        <p class="eyebrow"><span class="eyebrow-line"></span> THE CITY NEEDS A CLEANER</p>
+        <h1 id="title">One city.<br><em>Five places</em><br>to save.</h1>
+        <p class="intro-copy">The original EcoQuest desktop game, now running in your browser. Collect litter, sort it correctly, and take on the bosses across the city.</p>
+        <button class="play-button" id="play" type="button"><span class="button-icon" aria-hidden="true">▶</span><span>PLAY ECOQUEST</span><span class="button-arrow" aria-hidden="true">↗</span></button>
+        <p class="launch-note" id="status" role="status">No JDK installation needed. Best played with a keyboard.</p>
+      </div>
+    </section>
+
+    <section class="game-section" id="game-section" hidden aria-label="EcoQuest game">
+      <div class="game-header"><span><span class="live-dot"></span> ECOQUEST IS RUNNING</span><button id="fullscreen" type="button">FULL SCREEN ↗</button></div>
+      <div id="game" class="game-display"></div>
+    </section>
+
+    <footer class="bottom-bar">
+      <div><strong>MOVE</strong> WASD / ARROWS</div>
+      <div><strong>INTERACT</strong> E <span class="footer-divider">/</span> <strong>PAUSE</strong> P</div>
+      <div><strong>SELECT</strong> ENTER / SPACE</div>
+      <a class="runtime-credit" href="https://cheerpj.com/" target="_blank" rel="noopener noreferrer">Built with CheerpJ</a>
+    </footer>
+  </main>
+</body>
+</html>

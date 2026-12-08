@@ -1,0 +1,9 @@
+[build]
+  command = "bash scripts/build-web.sh"
+  publish = "web"
+
+[[redirects]]
+  from = "/ecoquest-api/*"
+  to = "https://ecoquest-server-9727.onrender.com/:splat"
+  status = 200
+  force = true

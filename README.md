@@ -53,6 +53,17 @@ A fully object-oriented 2D arcade game built with pure Java (Swing/AWT, no exter
 ### Requirements
 - JDK 17 or newer (uses Java switch expressions)
 
+### Play in a browser
+
+The website runs this same Java 17 Swing game through CheerpJ; visitors do not install a JDK.
+The Netlify build compiles the Java source, bundles the game and its art, and publishes the
+browser launcher. The existing desktop `run.bat` remains available.
+
+On the website, click **Play EcoQuest** and use the keyboard controls below. The first launch
+downloads a browser Java runtime and may take longer than later launches. The browser edition
+uses the existing online EcoQuest account server through a same-origin Netlify proxy, so that
+server must be available for account login and saved progress.
+
 ### Build & Run
 You can run the game directly with the provided batch file:
 ```cmd
