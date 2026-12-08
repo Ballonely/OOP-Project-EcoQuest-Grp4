@@ -13,7 +13,7 @@ public final class ServerConfig {
      * The deployed server, e.g. {@code "https://ecoquest-server.onrender.com"}. Set this once the
      * server is live on Render, so every copy of the game uses it without extra setup.
      */
-    public static final String DEFAULT_URL = "";
+    public static final String DEFAULT_URL = "https://ecoquest-server-9727.onrender.com";
 
     private ServerConfig() { }
 
